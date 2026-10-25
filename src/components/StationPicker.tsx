@@ -1,5 +1,5 @@
 import { useLocale } from './LocaleProvider';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FocusEvent } from 'react';
 import { ChevronRight, Search, X } from 'lucide-react';
 import { searchStations, type Network } from '../lib/network';
 import type { Station } from '../types';
@@ -52,6 +52,14 @@ export default function StationPicker({
     setQuery('');
     input.current?.blur();
   };
+  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
+    // Mobile Safari can blur the input with no next focus target before a tap's click.
+    // Outside taps are handled by pointerdown; only close here for focus leaving the picker.
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) {
+      setOpen(false);
+      setQuery('');
+    }
+  };
   const field = (
     <>
       {variant === 'search' && <Search size={16} />}
@@ -74,10 +82,6 @@ export default function StationPicker({
           setQuery(e.target.value);
           setOpen(true);
           setActive(0);
-        }}
-        onBlur={() => {
-          setOpen(false);
-          setQuery('');
         }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -154,12 +158,16 @@ export default function StationPicker({
   );
   if (variant === 'search')
     return (
-      <div ref={container} className={`picker search-box ${open ? 'is-open' : ''}`}>
+      <div
+        ref={container}
+        className={`picker search-box ${open ? 'is-open' : ''}`}
+        onBlur={handleBlur}
+      >
         {field}
       </div>
     );
   return (
-    <div ref={container} className={`picker field ${open ? 'is-open' : ''}`}>
+    <div ref={container} className={`picker field ${open ? 'is-open' : ''}`} onBlur={handleBlur}>
       {field}
     </div>
   );
