@@ -1,6 +1,16 @@
 import { useLocale } from './LocaleProvider';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Focus, LocateFixed, Maximize2, Minus, Plus, RotateCcw, X } from 'lucide-react';
+import {
+  Focus,
+  LocateFixed,
+  Maximize2,
+  Minus,
+  PanelBottomClose,
+  PanelBottomOpen,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import { isInterchange, type Network } from '../lib/network';
 import {
   cubicArrow,
@@ -26,6 +36,8 @@ interface Props {
   onUnlightStation: (station: Station) => void;
   onSetEndpoint: (id: string, kind: 'from' | 'to') => void;
   onAddJourney?: () => void;
+  bottomDockOpen?: boolean;
+  onToggleBottomDock?: () => void;
 }
 
 const COLOR = {
@@ -99,6 +111,8 @@ export default function MetroMap({
   onUnlightStation,
   onSetEndpoint,
   onAddJourney,
+  bottomDockOpen,
+  onToggleBottomDock,
 }: Props) {
   const { locale, t, name } = useLocale();
   const { city } = network;
@@ -163,7 +177,9 @@ export default function MetroMap({
       minY = Math.min(...ys),
       maxY = Math.max(...ys);
     // Reserve screen space for the floating toolbar and controls, even on very large networks.
-    const usableHeight = Math.max(size.height * 0.6, size.height - 140);
+    const usableHeight = onAddJourney
+      ? Math.max(size.height * 0.56, size.height - 210)
+      : Math.max(size.height * 0.6, size.height - 140);
     setView({
       x: (minX + maxX) / 2,
       y: (minY + maxY) / 2,
@@ -324,8 +340,13 @@ export default function MetroMap({
   const selectedState = selected ? progress.stations.get(selected.id) : undefined;
   const selectedLit = !!selected && progress.litStations.has(selected.id);
 
+  const hasPopover = !!selected && canSelect(selected);
+
   return (
-    <div ref={frame} className={`map-frame ${expanded ? 'expanded' : ''}`}>
+    <div
+      ref={frame}
+      className={`map-frame ${expanded ? 'expanded' : ''} ${hasPopover ? 'has-popover' : ''}`.trim()}
+    >
       <svg
         ref={svgRef}
         className="network-svg"
@@ -687,15 +708,38 @@ export default function MetroMap({
             {expanded ? <X size={18} /> : <Maximize2 size={16} />}
           </button>
         )}
-        <button
-          className={labelsOn ? 'ctl active' : 'ctl'}
-          aria-pressed={labelsOn}
-          aria-label={t('显示站名')}
-          title={t('站名')}
-          onClick={() => setLabelsOn(!labelsOn)}
-        >
-          <span className="aa">Aa</span>
-        </button>
+        {onToggleBottomDock ? (
+          <div className="ctl-group ctl-toggles">
+            <button
+              className={labelsOn ? 'active' : undefined}
+              aria-pressed={labelsOn}
+              aria-label={t('显示站名')}
+              title={t('站名')}
+              onClick={() => setLabelsOn(!labelsOn)}
+            >
+              <span className="aa">Aa</span>
+            </button>
+            <button
+              className={bottomDockOpen ? 'active' : undefined}
+              aria-expanded={!!bottomDockOpen}
+              aria-label={bottomDockOpen ? t('收起图例与线路') : t('展开图例与线路')}
+              title={t('图例与线路')}
+              onClick={onToggleBottomDock}
+            >
+              {bottomDockOpen ? <PanelBottomClose size={18} /> : <PanelBottomOpen size={18} />}
+            </button>
+          </div>
+        ) : (
+          <button
+            className={labelsOn ? 'ctl active' : 'ctl'}
+            aria-pressed={labelsOn}
+            aria-label={t('显示站名')}
+            title={t('站名')}
+            onClick={() => setLabelsOn(!labelsOn)}
+          >
+            <span className="aa">Aa</span>
+          </button>
+        )}
         <div className="ctl-group">
           <button
             className="zoom"

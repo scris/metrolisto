@@ -220,5 +220,8 @@
   "{0} 站 · 换乘次数：{1}": "{0} stations · Changes: {1}",
   "{0} 个站点 · {1}": "{0} stations · {1}",
   "已点亮 {0} / {1} 站": "Recorded {0} / {1} stations",
-  "{0} 条线路 · {1} 个站点": "{0} lines · {1} stations"
+  "{0} 条线路 · {1} 个站点": "{0} lines · {1} stations",
+  "图例与线路": "Legend & lines",
+  "展开图例与线路": "Show legend and lines",
+  "收起图例与线路": "Hide legend and lines"
 }

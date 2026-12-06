@@ -112,6 +112,7 @@ export default function App() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [journeyDetail, setJourneyDetail] = useState<Journey | null>(null);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [bottomDockOpen, setBottomDockOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const planner = useRef<HTMLElement>(null);
   const isMobile = useMedia('(max-width: 760px)');
@@ -152,7 +153,10 @@ export default function App() {
     return () => document.documentElement.classList.remove('mobile-map-active');
   }, [isMobileMap]);
   useEffect(() => {
-    if (!isMobileMap) setPlannerOpen(false);
+    if (!isMobileMap) {
+      setPlannerOpen(false);
+      setBottomDockOpen(false);
+    }
   }, [isMobileMap]);
   useEffect(() => {
     setToast(null);
@@ -635,8 +639,169 @@ export default function App() {
     </section>
   );
 
+  const topbar = (
+    <header className="topbar">
+      <div className="brand">
+        <img src="/favicon.svg" alt="" />
+        {t('全地铁')}
+        {locale === 'zh-CN' && <small>MetroListo</small>}
+      </div>
+      <button className="city-switch" onClick={() => setCityOpen(true)} aria-label={t('切换城市')}>
+        <MapPin size={15} />
+        <span>{name(city)}</span>
+        <ChevronDown size={14} />
+      </button>
+      <div className="topbar-actions">
+        <span className="storage-state">
+          <span className={`dot ${storageError ? 'error' : ''}`} />
+          {storageError ? t('存储异常') : t('足迹仅保存在此设备')}
+        </span>
+        {!isMobile && (
+          <button className="icon-btn" aria-label={t('导出足迹备份')} onClick={exportBackup}>
+            <Download size={19} strokeWidth={1.75} />
+          </button>
+        )}
+        {isMobile && (
+          <button className="icon-btn" aria-label={t('使用指南')} onClick={() => setHelpOpen(true)}>
+            <CircleHelp size={20} strokeWidth={1.75} />
+          </button>
+        )}
+        <button
+          className="icon-btn"
+          aria-label={t('数据管理')}
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Settings2 size={20} strokeWidth={1.75} />
+        </button>
+      </div>
+    </header>
+  );
+
+  const mapToolbar = (
+    <div className="map-toolbar">
+      <Segmented
+        value={exploredOnly ? 'mine' : 'all'}
+        block={isMobile}
+        options={[
+          {
+            value: 'mine',
+            label: (
+              <span className="seg-label">
+                <Footprints size={14} />
+                {t('我的足迹')}
+              </span>
+            ),
+          },
+          {
+            value: 'all',
+            label: (
+              <span className="seg-label">
+                <Globe2 size={14} />
+                {t('城市线网')}
+              </span>
+            ),
+          },
+        ]}
+        onChange={({ value }) => setExploredOnly(value === 'mine')}
+      />
+      <span className="toolbar-spacer" />
+      <StationPicker
+        network={network}
+        value=""
+        label={t('搜索地图站点')}
+        placeholder={t('搜索站点')}
+        variant="search"
+        onChange={(id) => {
+          setViewedJourney(null);
+          setFocusStation(id);
+          setActiveLine(null);
+        }}
+      />
+      <button
+        className={`filter-btn ${activeLine ? 'active' : ''}`}
+        onClick={() => setLineOpen(true)}
+        aria-label={t('筛选地铁线路')}
+      >
+        {activeLine ? (
+          <i style={{ background: network.lineById.get(activeLine)?.color }} />
+        ) : (
+          <Layers2 size={16} />
+        )}
+        <span>{activeLine ? name(network.lineById.get(activeLine)) : t('线路')}</span>
+        <ChevronDown size={14} />
+      </button>
+    </div>
+  );
+
+  const mapBottom = (
+    <>
+      <div className="map-foot">
+        <div className="legend" aria-label={t('足迹图例')}>
+          <span>
+            <i className="legend-dot" />
+            {t('未点亮')}
+          </span>
+          <span>
+            <i className="legend-dot passed" />
+            {t('途经过')}
+          </span>
+          <span>
+            <i className="legend-dot transfer" />
+            {t('换乘过')}
+          </span>
+          <span>
+            <i className="legend-dot visited" />
+            {t('上下车过')}
+          </span>
+          <span>
+            <i className="legend-line" />
+            {t('已乘区间')}
+          </span>
+        </div>
+        {isMobileMap ? (
+          <button
+            className="icon-btn small dock-close"
+            onClick={() => setBottomDockOpen(false)}
+            aria-label={t('收起图例与线路')}
+          >
+            <ChevronDown size={16} />
+          </button>
+        ) : (
+          <button
+            className="icon-btn small"
+            onClick={() => setHelpOpen(true)}
+            aria-label={t('查看点亮规则')}
+          >
+            <CircleHelp size={16} />
+          </button>
+        )}
+      </div>
+      <div className="line-strip">
+        {city.lines.map((l) => (
+          <button
+            title={name(l)}
+            key={l.id}
+            className={activeLine === l.id ? 'active' : ''}
+            onClick={() => {
+              setViewedJourney(null);
+              setActiveLine(activeLine === l.id ? null : l.id);
+              setPreview(null);
+            }}
+          >
+            <i style={{ background: l.color }} />
+            {name({ names: l.shortNames })}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+
   return (
-    <div className={isMobileMap ? 'app mobile-map' : 'app'}>
+    <div
+      className={
+        isMobileMap ? (bottomDockOpen ? 'app mobile-map dock-open' : 'app mobile-map') : 'app'
+      }
+    >
       {!isMobile && (
         <aside className="rail">
           <a
@@ -676,49 +841,14 @@ export default function App() {
         </aside>
       )}
       <div className="app-body">
-        <header className="topbar">
-          <div className="brand">
-            <img src="/favicon.svg" alt="" />
-            {t('全地铁')}
-            {locale === 'zh-CN' && <small>MetroListo</small>}
+        {isMobileMap ? (
+          <div className="mobile-top-dock">
+            {topbar}
+            {mapToolbar}
           </div>
-          <button
-            className="city-switch"
-            onClick={() => setCityOpen(true)}
-            aria-label={t('切换城市')}
-          >
-            <MapPin size={15} />
-            {name(city)}
-            <ChevronDown size={14} />
-          </button>
-          <div className="topbar-actions">
-            <span className="storage-state">
-              <span className={`dot ${storageError ? 'error' : ''}`} />
-              {storageError ? t('存储异常') : t('足迹仅保存在此设备')}
-            </span>
-            {!isMobile && (
-              <button className="icon-btn" aria-label={t('导出足迹备份')} onClick={exportBackup}>
-                <Download size={19} strokeWidth={1.75} />
-              </button>
-            )}
-            {isMobile && (
-              <button
-                className="icon-btn"
-                aria-label={t('使用指南')}
-                onClick={() => setHelpOpen(true)}
-              >
-                <CircleHelp size={20} strokeWidth={1.75} />
-              </button>
-            )}
-            <button
-              className="icon-btn"
-              aria-label={t('数据管理')}
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings2 size={20} strokeWidth={1.75} />
-            </button>
-          </div>
-        </header>
+        ) : (
+          topbar
+        )}
         <main className="page" key={page}>
           {(!isMobile || page !== 'map') && (
             <div className="page-head">
@@ -757,59 +887,7 @@ export default function App() {
                     </button>
                   </div>
                 )}
-                <div className="map-toolbar">
-                  <Segmented
-                    value={exploredOnly ? 'mine' : 'all'}
-                    block={isMobile}
-                    options={[
-                      {
-                        value: 'mine',
-                        label: (
-                          <span className="seg-label">
-                            <Footprints size={14} />
-                            {t('我的足迹')}
-                          </span>
-                        ),
-                      },
-                      {
-                        value: 'all',
-                        label: (
-                          <span className="seg-label">
-                            <Globe2 size={14} />
-                            {t('城市线网')}
-                          </span>
-                        ),
-                      },
-                    ]}
-                    onChange={({ value }) => setExploredOnly(value === 'mine')}
-                  />
-                  <span className="toolbar-spacer" />
-                  <StationPicker
-                    network={network}
-                    value=""
-                    label={t('搜索地图站点')}
-                    placeholder={t('搜索站点')}
-                    variant="search"
-                    onChange={(id) => {
-                      setViewedJourney(null);
-                      setFocusStation(id);
-                      setActiveLine(null);
-                    }}
-                  />
-                  <button
-                    className={`filter-btn ${activeLine ? 'active' : ''}`}
-                    onClick={() => setLineOpen(true)}
-                    aria-label={t('筛选地铁线路')}
-                  >
-                    {activeLine ? (
-                      <i style={{ background: network.lineById.get(activeLine)?.color }} />
-                    ) : (
-                      <Layers2 size={16} />
-                    )}
-                    <span>{activeLine ? name(network.lineById.get(activeLine)) : t('线路')}</span>
-                    <ChevronDown size={14} />
-                  </button>
-                </div>
+                {!isMobileMap && mapToolbar}
                 {activeLine && (
                   <div className="active-line">
                     <i style={{ background: network.lineById.get(activeLine)!.color }} />
@@ -834,55 +912,14 @@ export default function App() {
                   onUnlightStation={unlightStation}
                   onSetEndpoint={setEndpoint}
                   onAddJourney={isMobile ? () => setPlannerOpen(true) : undefined}
+                  bottomDockOpen={bottomDockOpen}
+                  onToggleBottomDock={
+                    isMobileMap ? () => setBottomDockOpen((open) => !open) : undefined
+                  }
                 />
-                <div className="map-foot">
-                  <div className="legend" aria-label={t('足迹图例')}>
-                    <span>
-                      <i className="legend-dot" />
-                      {t('未点亮')}
-                    </span>
-                    <span>
-                      <i className="legend-dot passed" />
-                      {t('途经过')}
-                    </span>
-                    <span>
-                      <i className="legend-dot transfer" />
-                      {t('换乘过')}
-                    </span>
-                    <span>
-                      <i className="legend-dot visited" />
-                      {t('上下车过')}
-                    </span>
-                    <span>
-                      <i className="legend-line" />
-                      {t('已乘区间')}
-                    </span>
-                  </div>
-                  <button
-                    className="icon-btn small"
-                    onClick={() => setHelpOpen(true)}
-                    aria-label={t('查看点亮规则')}
-                  >
-                    <CircleHelp size={16} />
-                  </button>
-                </div>
-                <div className="line-strip">
-                  {city.lines.map((l) => (
-                    <button
-                      title={name(l)}
-                      key={l.id}
-                      className={activeLine === l.id ? 'active' : ''}
-                      onClick={() => {
-                        setViewedJourney(null);
-                        setActiveLine(activeLine === l.id ? null : l.id);
-                        setPreview(null);
-                      }}
-                    >
-                      <i style={{ background: l.color }} />
-                      {name({ names: l.shortNames })}
-                    </button>
-                  ))}
-                </div>
+                {isMobileMap
+                  ? bottomDockOpen && <div className="mobile-bottom-dock">{mapBottom}</div>
+                  : mapBottom}
               </section>
               {!isMobile && (
                 <aside className="side">
