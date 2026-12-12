@@ -146,15 +146,15 @@ describe('schematic river banks', () => {
     }
   });
 
-  it('keeps the Jinshan reach straight with Chedun north and Yexie south', () => {
+  it('raises the western reach between Chedun and Yexie and aligns the southern terminals', () => {
     const city = cities.find((c) => c.id === 'shanghai')!;
     const river = mapRivers.shanghai!.points;
-    const upstream = river.findIndex(([x, y], i) => i % 3 === 0 && x === 1100 && y === 2225);
-    expect(upstream).toBeGreaterThan(0);
-    expect(river.slice(upstream).every(([, y]) => y === 2225)).toBe(true);
+    const bank = river.at(-1)![1];
     const station = (name: string) => city.stations.find((s) => s.names[0].value === name)!;
-    expect(station('车墩').y).toBeLessThan(2225);
+    expect(station('金山卫').y).toBe(station('奉贤新城').y);
+    expect(bank).toBeLessThan(station('江川路').y);
+    expect(station('车墩').y).toBeLessThan(bank);
     for (const name of ['叶榭', '亭林', '金山园区', '金山卫'])
-      expect(station(name).y).toBeGreaterThan(2225);
+      expect(station(name).y).toBeGreaterThan(bank);
   });
 });

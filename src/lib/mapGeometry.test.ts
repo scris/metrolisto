@@ -84,44 +84,50 @@ describe('parallel station markers', () => {
     }
   });
 
-  it.each(['london', 'amsterdam', 'lisbon', 'valencia', 'malaga', 'paris', 'stockholm'])(
-    '%s: draws no line through a stop it does not serve',
-    (id) => {
-      const city = cities.find((c) => c.id === id)!;
-      const anchors = new Map(city.stations.map((s) => [s.id, [s.x, s.y] as Point]));
-      const markers = new Map(city.stations.map((s) => [s.id, [] as Point[]]));
-      const path = (edge: CityData['segments'][number]) =>
-        edge.points ?? [anchors.get(edge.from)!, anchors.get(edge.to)!];
-      for (const edge of city.segments) {
-        markers.get(edge.from)!.push(path(edge)[0]);
-        markers.get(edge.to)!.push(path(edge).at(-1)!);
-      }
-      const distance = (p: Point, a: Point, b: Point) => {
-        const dx = b[0] - a[0],
-          dy = b[1] - a[1];
-        const t = Math.max(
-          0,
-          Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)),
-        );
-        return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
-      };
-      const crossings = city.segments.flatMap((edge) =>
-        city.stations
-          .filter(
-            (s) =>
-              s.id !== edge.from &&
-              s.id !== edge.to &&
-              markers
-                .get(s.id)!
-                .some((p) =>
-                  path(edge).some((b, i, all) => i > 0 && distance(p, all[i - 1], b) < 12),
-                ),
-          )
-          .map((s) => `${edge.id} @ ${s.names[0].value}`),
+  it.each([
+    'shanghai',
+    'london',
+    'amsterdam',
+    'lisbon',
+    'valencia',
+    'malaga',
+    'paris',
+    'stockholm',
+  ])('%s: draws no line through a stop it does not serve', (id) => {
+    const city = cities.find((c) => c.id === id)!;
+    const anchors = new Map(city.stations.map((s) => [s.id, [s.x, s.y] as Point]));
+    const markers = new Map(city.stations.map((s) => [s.id, [] as Point[]]));
+    const path = (edge: CityData['segments'][number]) =>
+      edge.points ?? [anchors.get(edge.from)!, anchors.get(edge.to)!];
+    for (const edge of city.segments) {
+      markers.get(edge.from)!.push(path(edge)[0]);
+      markers.get(edge.to)!.push(path(edge).at(-1)!);
+    }
+    const distance = (p: Point, a: Point, b: Point) => {
+      const dx = b[0] - a[0],
+        dy = b[1] - a[1];
+      const t = Math.max(
+        0,
+        Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)),
       );
-      expect(crossings).toEqual([]);
-    },
-  );
+      return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+    };
+    const crossings = city.segments.flatMap((edge) =>
+      city.stations
+        .filter(
+          (s) =>
+            s.id !== edge.from &&
+            s.id !== edge.to &&
+            markers
+              .get(s.id)!
+              .some((p) =>
+                path(edge).some((b, i, all) => i > 0 && distance(p, all[i - 1], b) < 12),
+              ),
+        )
+        .map((s) => `${edge.id} @ ${s.names[0].value}`),
+    );
+    expect(crossings).toEqual([]);
+  });
 
   it('places a single-line stop on its offset track without spanning a non-stopping line', () => {
     const city = structuredClone(example) as CityData;
@@ -142,13 +148,42 @@ describe('parallel station markers', () => {
     expect(span.padding).toBe(0);
   });
 
-  it('joins Shanghai parallel tracks only at the two Jinshan interchanges', () => {
+  it('spaces Jinshan stops evenly after the shared Xinzhuang approach', () => {
+    const city = cities.find((c) => c.id === 'shanghai')!;
+    const lengths = city.segments
+      .filter((edge) => edge.lineId === 'shanghai-金山铁路')
+      .slice(1)
+      .map(({ points }) =>
+        points!
+          .slice(1)
+          .reduce(
+            (length, [x, y], i) => length + Math.hypot(x - points![i][0], y - points![i][1]),
+            0,
+          ),
+      );
+    expect(lengths).toHaveLength(7);
+    expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThan(0.1);
+  });
+
+  it('keeps parallel Shanghai tracks distinct at shared stations', () => {
     const city = cities.find((c) => c.id === 'shanghai')!;
     const spans = stationSpans(city);
-    expect([...spans.keys()].sort()).toEqual(['310100025685025', '310100025685029']);
     const rail = city.segments.filter((s) => s.lineId === 'shanghai-金山铁路');
+    const railStops = new Set(rail.flatMap((edge) => [edge.from, edge.to]));
+    const interchanges = [...spans.keys()].filter((id) => railStops.has(id));
+    expect(interchanges.sort()).toEqual(['310100025685025', '310100025685029']);
     expect(rail[0].points!.at(-1)).toEqual(rail[1].points![0]);
-    for (const span of spans.values()) expect(span.length).toBeCloseTo(14, 1);
+    for (const id of interchanges) expect(spans.get(id)!.length).toBeCloseTo(14, 1);
+    const three = city.lines.find((line) => line.id === 'shanghai-3号线')!;
+    const four = city.lines.find((line) => line.id === 'shanghai-4号线')!;
+    const shared = three.stationIds.filter((id) => four.stationIds.includes(id));
+    expect(shared).toHaveLength(10);
+    for (const id of shared) {
+      const span = spans.get(id)!;
+      if (city.stations.find((s) => s.id === id)!.names[0].value === '曹杨路') {
+        expect(span.from[1]).toBe(span.to[1]);
+      } else expect(span.length).toBeCloseTo(10);
+    }
   });
 
   it('keeps Jinshan clear of the intermediate Line 1 station markers even when highlighted', () => {
