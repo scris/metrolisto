@@ -217,6 +217,8 @@ interface Segment {
 - Write shared trunk segments on the same line only once. When different lines share tracks, retain each line’s own segments; travel progress is counted separately.
 - Keep IDs stable. Do not arbitrarily change station, line or segment IDs when renaming stations or adjusting geometry, or old records and backups will no longer match.
 
+When preparing segment data, you can use the offline drawing tools in [layout.ts](../src/data/layout.ts). `rounded(start, bends, end)` rounds corners with tangent arcs and returns sampled polyline points. `split(path, count)` divides the polyline into equal lengths to space stations evenly. Write each section’s coordinates to the corresponding segment’s `points` in the city JSON. The renderer reads the JSON directly and does not call these functions.
+
 ## Routing and state
 
 Routing uses Dijkstra’s algorithm, with state comprising the current station, the arrival segment, the position in a direct service path where provided, and the ordered transfer constraints already satisfied. Balanced recommendations assign a cost of 1 per segment and an extra cost of 4 per train change. Fewest-transfers mode uses a train-change cost greater than the network’s total segment count. Selected transfer stations must involve an actual train change; merely passing through does not satisfy the constraint.

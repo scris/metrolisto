@@ -111,62 +111,84 @@ describe('Metrovalencia', () => {
     expect(new Set(edges.map((e) => JSON.stringify(e.points))).size).toBe(lines.length);
   });
 
-  it('keeps flat capsules only where separate tracks meet and merges every other stop', () => {
+  it('keeps parallel tracks continuous through their station markers', () => {
     const spans = stationSpans(city);
-    expect([...spans.keys()].map((s) => network.stationById.get(s)!.names[0].value)).toEqual([
-      'Empalme',
-      'Àngel Guimerà',
-      'Benimaclet',
-      'Marítim',
-    ]);
-    for (const [station, length, angle] of [
-      ['Empalme', 7, 135],
-      ['Àngel Guimerà', 14, 90],
-      ['Benimaclet', 7, 0],
-      ['Marítim', 7, 90],
-    ] as const) {
-      const span = spans.get(id(station))!;
-      expect(span.length, station).toBeCloseTo(length, 0);
-      expect(span.padding, station).toBeLessThan(0.1);
-      expect(Math.abs(span.angle) % 180, station).toBeCloseTo(angle, 5);
-    }
+    for (const span of spans.values()) expect(span.padding).toBeLessThan(0.1);
+    for (const [station, length] of [
+      ['Empalme', 8],
+      ['Àngel Guimerà', 12 + 4 * Math.SQRT2],
+      ['Benimaclet', Math.hypot(8, 8)],
+      ['Marítim', 8],
+      ['Colón', 24],
+      ['Alameda', 24],
+      ['Trinitat', 8],
+      ['Facultats-Manuel Broseta', 8],
+      ['Patraix', 16],
+    ] as const)
+      expect(spans.get(id(station))!.length, station).toBeCloseTo(length, 0);
+
     const merged = mergedStops(city);
-    for (const name of ['Beniferri', 'Mislata', 'Xàtiva', 'Alameda', 'Jesús', 'Trinitat'])
-      expect(merged.has(id(name)), name).toBe(true);
-    for (const name of ['Grau-La Marina', 'Francesc Cubells', 'Torrent Avinguda', 'Aeroport'])
+    for (const name of [
+      'Beniferri',
+      'Mislata',
+      'Xàtiva',
+      'Jesús',
+      'Trinitat',
+      'Grau-La Marina',
+      'Francesc Cubells',
+      'Torrent Avinguda',
+      'Aeroport',
+    ])
       expect(merged.has(id(name)), name).toBe(true);
     for (const name of ['Empalme', 'Àngel Guimerà', 'Benimaclet', 'Marítim', 'À Punt', 'Bailén'])
       expect(merged.has(id(name)), name).toBe(false);
-    // Every other line meets the station anchor, then runs on its own track in between.
+
+    // A line always meets its own port on both sides of a station.
     for (const station of city.stations) {
-      if (spans.has(station.id)) continue;
-      // Every other line meets the station anchor, then runs on its own track in between.
-      for (const edge of city.segments) {
-        if (!edge.points) continue;
-        if (edge.from === station.id) expect(edge.points[0]).toEqual([station.x, station.y]);
-        if (edge.to === station.id) expect(edge.points.at(-1)).toEqual([station.x, station.y]);
+      const ports = new Map<string, number[]>();
+      for (const edge of city.segments.filter(
+        (e) => e.from === station.id || e.to === station.id,
+      )) {
+        const point = edge.points?.at(edge.from === station.id ? 0 : -1) ?? [station.x, station.y];
+        expect(point, edge.id).toEqual(ports.get(edge.lineId) ?? point);
+        ports.set(edge.lineId, point);
       }
     }
-    for (const [a, b] of [
-      ['Beniferri', 'Campanar'],
-      ['Patraix', 'Safranar'],
-      ['Alameda', 'Colón'],
-      ['Mislata', "Nou d'Octubre"],
-      ['Amistat', 'Ayora'],
-      ['Universitat Politècnica', 'La Carrasca'],
-    ]) {
-      const edges = city.segments.filter(
+    for (const [a, b, count] of [
+      ['Colón', 'Alameda', 4],
+      ['Trinitat', 'Benimaclet', 2],
+      ['Universitat Politècnica', 'La Carrasca', 2],
+      ['Ayora', 'Marítim', 2],
+      ['Mislata', "Nou d'Octubre", 3],
+    ] as const) {
+      const tracks = city.segments.filter(
         (e) => [id(a), id(b)].includes(e.from) && [id(a), id(b)].includes(e.to),
       );
-      const tracks = edges.map((e) =>
-        (e.points ?? [])
-          .slice(1, -1)
-          .map((p) => p.join(','))
-          .join(' '),
-      );
-      expect(new Set(tracks).size).toBe(edges.length);
+      expect(tracks).toHaveLength(count);
+      const heights = tracks.map((e) => {
+        expect(e.points).toHaveLength(2);
+        expect(e.points![0][1]).toBe(e.points![1][1]);
+        return e.points![0][1];
+      });
+      heights.sort((a, b) => a - b);
+      for (let i = 1; i < count; i++) expect(heights[i] - heights[i - 1]).toBe(8);
     }
-    // Every leg of every segment is horizontal, vertical or diagonal at 45°.
+  });
+
+  it('places the Aeroport marker perpendicular to both arriving tracks', () => {
+    const airport = id('Aeroport');
+    const span = stationSpans(city).get(airport)!;
+    expect(span.length).toBeCloseTo(8, 1);
+    const arrivals = city.segments.filter((e) => e.to === airport);
+    expect(arrivals).toHaveLength(2);
+    for (const edge of arrivals) {
+      const [a, b] = edge.points!.slice(-2);
+      const approach = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      expect(Math.cos(approach - (span.angle * Math.PI) / 180)).toBeCloseTo(0, 3);
+    }
+  });
+
+  it('uses compass directions for straight track and small tangent steps for rounded bends', () => {
     for (const edge of city.segments) {
       const from = network.stationById.get(edge.from)!,
         to = network.stationById.get(edge.to)!;
@@ -174,12 +196,21 @@ describe('Metrovalencia', () => {
         [from.x, from.y],
         [to.x, to.y],
       ];
-      points.slice(1).forEach((p, i) => {
-        const dx = p[0] - points[i][0],
-          dy = p[1] - points[i][1];
-        if (Math.hypot(dx, dy) < 0.5) return;
-        const angle = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 45;
-        expect(Math.min(angle, 45 - angle)).toBeLessThan(0.5);
+      const legs = points.slice(1).map(([x, y], i) => {
+        const dx = x - points[i][0],
+          dy = y - points[i][1];
+        return { angle: (Math.atan2(dy, dx) * 180) / Math.PI, length: Math.hypot(dx, dy) };
+      });
+      legs.forEach(({ angle, length }, i) => {
+        if (length < 0.5 || Math.abs(angle - 45 * Math.round(angle / 45)) < 0.5) return;
+        // rounded() samples a fillet every 7.5° or less. Allow for coordinate rounding.
+        expect(length, edge.id).toBeLessThan(15);
+        const neighbors = [legs[i - 1], legs[i + 1]].filter(Boolean);
+        expect(neighbors.length, edge.id).toBeGreaterThan(0);
+        for (const neighbor of neighbors) {
+          const turn = Math.abs(((neighbor.angle - angle + 540) % 360) - 180);
+          expect(turn, edge.id).toBeLessThan(8.5);
+        }
       });
     }
   });

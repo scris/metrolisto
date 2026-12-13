@@ -108,23 +108,28 @@ export function mergedStops(city: CityData): Set<string> {
   const close = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= SHARED_TRACK_GAP;
   const length = (path: Point[]) =>
     path.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - path[i][0], p[1] - path[i][1]), 0);
-  const together = (a: Approach[], b: Approach[]) =>
-    a.some((x) =>
-      b.some(
-        (y) =>
-          x.to === y.to &&
-          close(x.path[0], y.path[0]) &&
-          close(x.path.at(-1)!, y.path.at(-1)!) &&
-          Math.abs(length(x.path) - length(y.path)) <= 2 * SHARED_TRACK_GAP,
-      ),
-    );
+  const adjacent = (x: Approach, y: Approach) =>
+    x.to === y.to &&
+    close(x.path[0], y.path[0]) &&
+    close(x.path.at(-1)!, y.path.at(-1)!) &&
+    Math.abs(length(x.path) - length(y.path)) <= 2 * SHARED_TRACK_GAP;
   const merged = new Set<string>();
   for (const [station, lines] of approaches) {
     const groups = [...lines.values()];
-    if (
-      groups.length > 1 &&
-      groups.every((a, i) => groups.slice(i + 1).every((b) => together(a, b)))
-    )
+    if (groups.length < 2) continue;
+    // In a bundle of three or more tracks, measure gaps between neighbours, not outer rails.
+    const approachesHere = groups.flat();
+    const together = (a: Approach[], b: Approach[]) =>
+      a.some((start) => {
+        const bundle = new Set([start]);
+        for (const track of bundle) {
+          if (b.includes(track)) return true;
+          for (const next of approachesHere)
+            if (!bundle.has(next) && adjacent(track, next)) bundle.add(next);
+        }
+        return false;
+      });
+    if (groups.every((a, i) => groups.slice(i + 1).every((b) => together(a, b))))
       merged.add(station);
   }
   return merged;

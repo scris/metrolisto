@@ -81,14 +81,30 @@ describe('Suzhou Rail Transit', () => {
     expect(names([l4.stationIds[0], l4.stationIds.at(-1)!])).toEqual(['龙道浜', '同里']);
   });
 
-  it('draws Line 8 and the Line 6 city-centre section with straight approaches', () => {
+  it('keeps Line 8 straight between rounded corners and through station markers', () => {
     const l8 = line('suzhou-8号线');
     for (const edge of city.segments.filter((e) => e.lineId === l8.id)) {
-      edge.points!.slice(1).forEach((p, i) => {
-        const [dx, dy] = [p[0] - edge.points![i][0], p[1] - edge.points![i][1]];
-        expect(dx === 0 || dy === 0 || Math.abs(dx) === Math.abs(dy), edge.id).toBe(true);
+      const points = edge.points!;
+      const legs = points.slice(1).map(([x, y], i) => {
+        const dx = x - points[i][0],
+          dy = y - points[i][1];
+        return { angle: Math.atan2(dy, dx), length: Math.hypot(dx, dy) };
+      });
+      legs.forEach(({ angle, length }, i) => {
+        if (Math.abs(Math.sin(4 * angle)) < 1e-6) return;
+        // A fillet has short samples between compass-aligned approach tracks.
+        expect(length, edge.id).toBeLessThan(7);
+        expect(i, edge.id).toBeGreaterThan(0);
+        expect(i, edge.id).toBeLessThan(legs.length - 1);
+        for (const next of [legs[i - 1], legs[i + 1]]) {
+          expect(Math.cos(next.angle - angle), edge.id).toBeGreaterThan(Math.cos(Math.PI / 20));
+        }
       });
     }
+  });
+
+  it('keeps interchange approaches and shared lanes aligned', () => {
+    const l8 = line('suzhou-8号线');
     expect(
       new Set(
         ['华池浜', '时代广场', '苏州当代美术馆', '琼姬墩'].map(
@@ -104,7 +120,8 @@ describe('Suzhou Rail Transit', () => {
       ).size,
     ).toBe(1);
     // Line 8 runs on a parallel lane 14 units north of Line 3 through Tangzhuang and Suzhou
-    // Yuanqu Railway Station; every other drawing endpoint sits on its station anchor.
+    // Yuanqu Railway Station. Line 6 also has a dedicated lane into Sangtiandao.
+    const throughLine = line('suzhou-3号线/11号线').id;
     const lane = new Map([
       [id('唐庄'), -14],
       [id('苏州园区火车站'), -14],
@@ -116,7 +133,14 @@ describe('Suzhou Rail Transit', () => {
         [edge.to, edge.points!.at(-1)!],
       ] as const) {
         const s = network.stationById.get(station)!;
-        if (edge.lineId === l8.id && lane.has(station))
+        if (
+          edge.lineId === line('suzhou-6号线').id &&
+          [id('金尚路'), id('桑田岛')].includes(station)
+        )
+          expect(point).toEqual([s.x, s.y - 14]);
+        else if (edge.lineId === throughLine && station === id('苏州新区火车站'))
+          expect(Math.hypot(point[0] - s.x, point[1] - s.y)).toBeCloseTo(14, 1);
+        else if (edge.lineId === l8.id && lane.has(station))
           expect(point).toEqual([s.x, s.y + lane.get(station)!]);
         else expect(point).toEqual([s.x, s.y]);
       }
@@ -125,9 +149,10 @@ describe('Suzhou Rail Transit', () => {
     const east = ['苏州奥体中心', '儿童医院总院', '涵青桥', '金家堰', '北斜步'].map(id);
     expect(new Set(east.map((s) => network.stationById.get(s)!.x)).size).toBe(1);
     const diagonal = city.segments.find((e) => e.lineId === l6.id && e.to === id('金尚路'))!;
-    const [p, q] = [diagonal.points![0], diagonal.points!.at(-1)!];
-    expect(q[0] - p[0]).toBe(q[1] - p[1]);
-    for (const name of ['唐庄', '苏州园区火车站', '琼姬墩']) {
+    const [p, q] = diagonal.points!;
+    expect(q[0] - p[0]).toBeCloseTo(q[1] - p[1], 2);
+    expect(diagonal.points!.at(-2)![1]).toBe(diagonal.points!.at(-1)![1]);
+    for (const name of ['唐庄', '苏州园区火车站', '琼姬墩', '桑田岛', '苏州新区火车站']) {
       expect(stationSpans(city).get(id(name))?.length).toBeCloseTo(14, 1);
     }
     const south = ['斜塘', '莲池桥', '仁爱路', '松涛街', '裕新路', '车坊'].map(id);
@@ -148,10 +173,25 @@ describe('Suzhou Rail Transit', () => {
       const cross = (s.x - first.x) * (last.y - first.y) - (s.y - first.y) * (last.x - first.x);
       expect(Math.abs(cross) / Math.hypot(last.x - first.x, last.y - first.y)).toBeLessThan(1.5);
     }
-    const shizishan = network.stationById.get(id('狮子山'))!;
-    for (const name of ['玉山路', '塔园路']) {
-      const s = network.stationById.get(id(name))!;
-      expect(Math.abs(s.x - shizishan.x)).toBe(Math.abs(s.y - shizishan.y));
+  });
+
+  it.each([
+    { number: 1, stops: ['玉山路', '狮子山', '塔园路'] },
+    { number: 5, stops: ['索山桥西', '落星桥'] },
+    { number: 2, stops: ['苏州火车站'] },
+    { number: 4, stops: ['苏锦', '苏州火车站'] },
+    { number: 8, stops: ['新元', '白洋湾公园'] },
+  ])('keeps Line $number tangent through $stops', ({ number, stops }) => {
+    for (const name of stops) {
+      const station = id(name);
+      const approaches = city.segments
+        .filter((e) => e.lineId === `suzhou-${number}号线` && [e.from, e.to].includes(station))
+        .map((e) => {
+          const [a, b] = e.from === station ? e.points! : [...e.points!].reverse();
+          return Math.atan2(b[1] - a[1], b[0] - a[0]);
+        });
+      expect(approaches, name).toHaveLength(2);
+      expect(Math.cos(approaches[0] - approaches[1]), name).toBeCloseTo(-1, 5);
     }
   });
 
