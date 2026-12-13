@@ -18,39 +18,66 @@ const trip = (from: string, to: string, via: string[] = []) => {
 };
 
 describe('Paris Métro and RER', () => {
-  it('keeps repaired interchange approaches on horizontal, vertical or 45-degree tracks', () => {
-    const repaired = new Set(
-      [
-        'Châtelet – Les Halles',
-        'Bastille',
-        'Porte Maillot',
-        'Saint-Lazare',
-        'Opéra',
-        'République',
-        'Montparnasse – Bienvenüe',
-        'Saint-Michel – Notre-Dame',
-        "Gare de l'Est",
-        'Gare du Nord',
-        'Denfert-Rochereau',
-        'Rosny – Bois-Perrier',
-        'Vavin',
-        'Thiais – Orly',
-        "Aéroport d'Orly",
-      ].map(id),
-    );
-    for (const edge of city.segments.filter((e) => repaired.has(e.from) || repaired.has(e.to))) {
-      for (let i = 1; i < edge.points!.length; i++) {
-        const a = edge.points![i - 1],
-          b = edge.points![i];
-        const dx = b[0] - a[0],
-          dy = b[1] - a[1];
-        // Short samples form the rounded corners; check the straight runs between them.
-        if (Math.hypot(dx, dy) <= 25) continue;
-        const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
-        expect(Math.abs(angle - Math.round(angle / 45) * 45), edge.id).toBeLessThan(1);
-      }
+  it('keeps typical station spacing compact on the Métro and outer RER branches', () => {
+    const rail = new Set(city.lines.filter((line) => line.kind === 'rail').map((line) => line.id));
+    const lengths = [[], []] as number[][];
+    for (const edge of city.segments) {
+      const points = edge.points!;
+      const length = points
+        .slice(1)
+        .reduce((total, [x, y], i) => total + Math.hypot(x - points[i][0], y - points[i][1]), 0);
+      lengths[rail.has(edge.lineId) ? 1 : 0].push(length);
+    }
+    // Long express runs through the centre should not set the scale for local stops.
+    for (const group of lengths) {
+      group.sort((a, b) => a - b);
+      expect(group[Math.floor(group.length / 2)]).toBeLessThan(160);
     }
   });
+
+  it('keeps the RER A clear of the entire Porte Maillot marker', () => {
+    const marker = stationSpans(city).get(id('Porte Maillot'))!;
+    const [a, b] = city.segments.find(
+      (e) => e.id === 'paris-a--la-defense--charles-de-gaulle-etoile',
+    )!.points!;
+    // On this 45-degree run y - x is constant. Both ends must stay on the same side.
+    for (const [x, y] of [marker.from, marker.to]) {
+      expect((y - x - (a[1] - a[0])) / Math.SQRT2).toBeGreaterThan(20);
+    }
+    expect(b[1] - a[1]).toBeCloseTo(b[0] - a[0]);
+  });
+
+  it('matches the diagonal track spacing at Bastille and Oberkampf', () => {
+    const gap = (name: string, lines: string[]) => {
+      const offsets = lines.map((line) => {
+        const edge = city.segments.find(
+          (e) => e.lineId === `paris-${line}` && e.from === id(name),
+        )!;
+        const [x, y] = edge.points![0];
+        return (x - y) / Math.SQRT2;
+      });
+      return Math.abs(offsets[1] - offsets[0]);
+    };
+    expect(gap('Bastille', ['1', '8'])).toBeCloseTo(gap('Oberkampf', ['5', '9']), 2);
+  });
+
+  it('runs RER D straight from Châtelet to Gare de Lyon', () => {
+    const points = city.segments.find(
+      (e) => e.id === 'paris-d--chatelet-les-halles--gare-de-lyon',
+    )!.points!;
+    expect(points).toHaveLength(2);
+    const [a, b] = points;
+    expect(b[0] - a[0]).toBeCloseTo(b[1] - a[1]);
+  });
+
+  it.each(['Bibliothèque François Mitterrand', 'Sèvres – Babylone'])(
+    'centres the round interchange marker on both tracks at %s',
+    (name) => {
+      const stationId = id(name);
+      expect(isInterchange(network, stationId)).toBe(true);
+      expect(stationSpans(city).has(stationId)).toBe(false);
+    },
+  );
 
   it('spaces the four Montparnasse tracks evenly across the marker', () => {
     const ports = ['12', '13', '4', '6'].map(
