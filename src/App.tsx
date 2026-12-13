@@ -1,6 +1,6 @@
 import { useLocale } from './components/LocaleProvider';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dialog, Popup, Segmented, TabBar, TabBarItem } from 'tdesign-mobile-react';
+import { Button, Dialog, Popup, Segmented } from 'tdesign-mobile-react';
 import {
   AlertCircle,
   ArrowDownUp,
@@ -16,6 +16,8 @@ import {
   Footprints,
   Github,
   Globe2,
+  SlidersHorizontal,
+  Ticket,
   HardDrive,
   Layers2,
   Map as MapIcon,
@@ -30,6 +32,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { lineStyle } from './lib/lineStyle';
 import { contributionLabel } from './lib/i18n';
 import { downloadBackup } from './lib/backup';
 import { cities } from './data';
@@ -44,12 +47,14 @@ import {
   validateBackup,
 } from './lib/storage';
 import type { Journey, Route, SavedData, Station } from './types';
+import LineTrace from './components/LineTrace';
 import MetroMap from './components/MetroMap';
 import StationPicker from './components/StationPicker';
 import CityNames from './components/CityNames';
 
 type Page = 'map' | 'journal' | 'lines';
 const LAST_CITY_KEY = 'metrolisto.last-city.v1';
+const NO_JOURNEYS: Journey[] = [];
 const PROJECT_URL = 'https://github.com/scris/metrolisto';
 
 function useMedia(query: string) {
@@ -80,7 +85,6 @@ export default function App() {
   };
 
   const [initial] = useState(() => readSavedData(cities));
-  const showSuggestion = !Object.values(initial.data.cities).some((records) => records.length > 0);
   const [saved, setSaved] = useState<SavedData>(initial.data);
   const [storageError, setStorageError] = useState(initial.error);
   const [storageBlocked, setStorageBlocked] = useState(!!initial.error);
@@ -105,9 +109,9 @@ export default function App() {
   const [preference, setPreference] = useState<'balanced' | 'transfers'>('balanced');
   const [preview, setPreview] = useState<Route | null>(null),
     [routeError, setRouteError] = useState('');
-  const [focusStation, setFocusStation] = useState<string | null>(null),
+  const [focusStation, setFocusStation] = useState<Station | null>(null),
     [activeLine, setActiveLine] = useState<string | null>(null),
-    [exploredOnly, setExploredOnly] = useState(true);
+    [exploredOnly, setExploredOnly] = useState(false);
   const [toast, setToast] = useState<{ text: string; undoId?: string } | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [journeyDetail, setJourneyDetail] = useState<Journey | null>(null);
@@ -120,7 +124,7 @@ export default function App() {
   const city = cities.find((c) => c.id === cityId)!;
   const sortedCities = useMemo(() => sortCitiesByDistance(cities, city), [city]);
   const network = useMemo(() => createNetwork(city), [city]);
-  const journeys = saved.cities[city.id] ?? [];
+  const journeys = saved.cities[city.id] ?? NO_JOURNEYS;
   const progress = useMemo(() => getProgress(journeys), [journeys]);
   const manualStationIds = useMemo(
     () => new Set(journeys.filter((j) => j.kind === 'station').map((j) => j.stationIds[0])),
@@ -149,9 +153,8 @@ export default function App() {
   }, [city]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('mobile-map-active', isMobileMap);
-    return () => document.documentElement.classList.remove('mobile-map-active');
-  }, [isMobileMap]);
+    window.scrollTo(0, 0);
+  }, [page]);
   useEffect(() => {
     if (!isMobileMap) {
       setPlannerOpen(false);
@@ -235,6 +238,7 @@ export default function App() {
     setActiveLine(null);
     setFocusStation(null);
     setCityOpen(false);
+    setBottomDockOpen(false);
     setJourneyDetail(null);
     setToast(null);
   };
@@ -293,6 +297,7 @@ export default function App() {
     }
     setRouteError('');
     setActiveLine(null);
+    setFocusStation(null);
     setViewedJourney(null);
     setPreview(route);
   };
@@ -381,94 +386,71 @@ export default function App() {
       <X size={18} />
     </button>
   );
-  const pageCopy = {
-    map: { title: t('探索地图'), sub: t('点击站点单独点亮，或记录一段完整旅程。') },
-    journal: { title: t('我的足迹'), sub: t('单独点亮与完整旅程，都收藏在这里。') },
-    lines: {
-      title: t('线路收藏'),
-      sub: t(
-        '{0} · 已乘坐 {1} / {2} 条线路',
-        locale === 'en-GB' ? (city.descriptionEn ?? city.description) : city.description,
-        progress.lines.size,
-        city.lines.length,
-      ),
-    },
-  }[page];
-
+  const selectLine = (id: string | null) => {
+    setViewedJourney(null);
+    setActiveLine(id);
+    setFocusStation(null);
+    setPreview(null);
+    setLineOpen(false);
+    setBottomDockOpen(false);
+    setPage('map');
+  };
   const stationRatio = progress.litStations.size / city.stations.length;
-  const hero = (
-    <section className="hero">
-      <div className="hero-body">
-        <span className="hero-label">
-          <MapPin size={13} /> {name(city)}
-          {t('· 探索度')}
-        </span>
-        <div className="hero-number">
+  const track = (
+    <div className="meter" aria-hidden="true">
+      <i style={{ width: `${stationRatio * 100}%` }} />
+    </div>
+  );
+  const cityProgress = (
+    <section className="city-progress" aria-label={t('城市探索度')}>
+      <div className="progress-cover" key={city.id}>
+        <img src="/metro.svg" alt="" />
+        <h2>
+          <Ticket size={17} />
+          {name(city)} <span>{t('探索度')}</span>
+        </h2>
+        <div key={percentage} className="progress-value">
           {percentage}
           <small>%</small>
         </div>
-        <p>
-          {progress.litStations.size === 0
-            ? t('你的城市故事，从熟悉的那一站开始。')
-            : stationRatio === 1
-              ? t('整座城市，都有你的足迹。')
-              : t(
-                  '还有 {0} 个站点，等你去发现。',
-                  city.stations.length - progress.litStations.size,
-                )}
-        </p>
-        <div className="hero-track" aria-hidden="true">
-          <i style={{ width: `${Math.max(stationRatio * 100, 0)}%` }} />
-          {[0, 25, 50, 75, 100].map((stop) => (
-            <span
-              key={stop}
-              className={stationRatio * 100 >= stop ? 'on' : ''}
-              style={{ left: `${stop}%` }}
-            />
-          ))}
-          <b style={{ left: `${stationRatio * 100}%` }}>
-            <TrainFront size={12} />
-          </b>
-        </div>
+        {track}
       </div>
-      <div className="hero-stats">
-        <div>
-          <strong>{progress.litStations.size}</strong>
-          <span>
-            / {city.stations.length} {t('站点')}
-          </span>
-        </div>
-        <div>
-          <strong>{progress.segments.size}</strong>
-          <span>
-            / {city.segments.length} {t('区间')}
-          </span>
-        </div>
-        <div>
-          <strong>{progress.lines.size}</strong>
-          <span>/ {t('{0} 线路', city.lines.length)}</span>
-        </div>
-        <div>
-          <strong>{trips.length}</strong>
-          <span>{locale === 'en-GB' && trips.length === 1 ? 'journey' : t('次旅程')}</span>
-        </div>
-      </div>
+      <dl className="progress-stats">
+        {[
+          { label: t('点亮站点'), value: progress.litStations.size, total: city.stations.length },
+          {
+            label: locale === 'en-GB' ? t('乘车区间') : t('已乘区间'),
+            value: progress.segments.size,
+            total: city.segments.length,
+          },
+          { label: t('已乘线路'), value: progress.lines.size, total: city.lines.length },
+          { label: t('旅程次数'), value: trips.length },
+        ].map(({ label, value, total }) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              {value}
+              {total != null && <small> / {total}</small>}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 
   const journeyPlanner = (
     <section
-      className={isMobile ? 'sheet planner planner-sheet' : 'card planner'}
+      className={isMobile ? 'sheet planner planner-sheet' : 'planner'}
       ref={planner}
       role={isMobile ? 'dialog' : undefined}
       aria-modal={isMobile ? true : undefined}
       aria-label={isMobile ? t('记录一段旅程') : undefined}
     >
       <div className={isMobile ? 'planner-head sheet-head' : 'planner-head'}>
-        <div>
-          <h2>{t('记录一段旅程')}</h2>
-          <p>{t('先预览路线，再确认记录旅程')}</p>
-        </div>
+        <h2>
+          <RouteIcon size={20} />
+          {t('记录旅程')}
+        </h2>
         {isMobile && closeButton(t('关闭旅程记录'), () => setPlannerOpen(false))}
       </div>
       <form
@@ -591,8 +573,8 @@ export default function App() {
         )}
         {!preview && (
           <Button block theme="primary" type="submit" className="plan-btn">
-            <RouteIcon size={17} />
-            {t('预览行程路线')}
+            {t('预览路线')}
+            <ArrowRight size={17} />
           </Button>
         )}
       </form>
@@ -633,45 +615,90 @@ export default function App() {
           </Button>
           <p className="preview-note">{t('确认后记录上下车站、换乘站与全部途经区间')}</p>
         </div>
-      ) : (
-        <p className="planner-tip">{t('最多可添加三个换乘站，换乘站需实际换车')}</p>
-      )}
+      ) : !journeys.length && !from && !to && !via.length ? (
+        <button className="suggest" onClick={useSuggestion}>
+          <Sparkles size={15} />
+          <span>{t('试试这条路线')}</span>
+          <strong>
+            {displayName(suggestion.start)} <ArrowRight size={13} /> {displayName(suggestion.end)}
+          </strong>
+        </button>
+      ) : null}
     </section>
+  );
+
+  const navigation = (
+    <nav className={isMobile ? 'mobile-nav' : 'main-nav'} aria-label={t('主导航')}>
+      <span
+        className="nav-selection"
+        aria-hidden="true"
+        style={{ transform: `translateX(${nav.findIndex((item) => item.id === page) * 100}%)` }}
+      />
+      {nav.map((item) => (
+        <button
+          key={item.id}
+          aria-current={page === item.id ? 'page' : undefined}
+          onClick={() => setPage(item.id)}
+        >
+          <item.icon size={isMobile ? 21 : 18} strokeWidth={page === item.id ? 2.2 : 1.8} />
+          {item.label}
+        </button>
+      ))}
+    </nav>
   );
 
   const topbar = (
     <header className="topbar">
-      <div className="brand">
-        <img src="/favicon.svg" alt="" />
-        {t('全地铁')}
-        {locale === 'zh-CN' && <small>MetroListo</small>}
+      <div className="identity">
+        <button className="brand" aria-label={t('全地铁首页')} onClick={() => setPage('map')}>
+          <img src="/favicon.svg" alt="" />
+          <span>{t('全地铁')}</span>
+          {locale === 'zh-CN' && !isMobile && <small>MetroListo</small>}
+        </button>
+        <button
+          className="city-switch"
+          onClick={() => setCityOpen(true)}
+          aria-haspopup="dialog"
+          aria-label={t('切换城市')}
+        >
+          <MapPin size={16} />
+          <span>{name(city)}</span>
+          <ChevronDown size={14} />
+        </button>
       </div>
-      <button className="city-switch" onClick={() => setCityOpen(true)} aria-label={t('切换城市')}>
-        <MapPin size={15} />
-        <span>{name(city)}</span>
-        <ChevronDown size={14} />
-      </button>
+      {!isMobile && navigation}
       <div className="topbar-actions">
-        <span className="storage-state">
-          <span className={`dot ${storageError ? 'error' : ''}`} />
-          {storageError ? t('存储异常') : t('足迹仅保存在此设备')}
-        </span>
         {!isMobile && (
-          <button className="icon-btn" aria-label={t('导出足迹备份')} onClick={exportBackup}>
-            <Download size={19} strokeWidth={1.75} />
-          </button>
+          <span className="storage-state">
+            <span className={`dot ${storageError ? 'error' : ''}`} />
+            {storageError ? t('存储异常') : t('足迹仅保存在此设备')}
+          </span>
         )}
-        {isMobile && (
-          <button className="icon-btn" aria-label={t('使用指南')} onClick={() => setHelpOpen(true)}>
-            <CircleHelp size={20} strokeWidth={1.75} />
+        {!isMobile && (
+          <button
+            className="icon-btn backup-btn"
+            title={t('导出足迹备份')}
+            aria-label={t('导出足迹备份')}
+            onClick={exportBackup}
+          >
+            <Download size={19} />
           </button>
         )}
         <button
           className="icon-btn"
+          title={t('使用指南')}
+          aria-label={t('使用指南')}
+          onClick={() => setHelpOpen(true)}
+        >
+          <CircleHelp size={20} />
+        </button>
+        <button
+          className="icon-btn"
+          title={t('数据管理')}
           aria-label={t('数据管理')}
           onClick={() => setSettingsOpen(true)}
         >
-          <Settings2 size={20} strokeWidth={1.75} />
+          <Settings2 size={20} />
         </button>
       </div>
     </header>
@@ -679,442 +706,374 @@ export default function App() {
 
   const mapToolbar = (
     <div className="map-toolbar">
-      <Segmented
-        value={exploredOnly ? 'mine' : 'all'}
-        block={isMobile}
-        options={[
-          {
-            value: 'mine',
-            label: (
-              <span className="seg-label">
-                <Footprints size={14} />
-                {t('我的足迹')}
-              </span>
-            ),
-          },
-          {
-            value: 'all',
-            label: (
-              <span className="seg-label">
-                <Globe2 size={14} />
-                {t('城市线网')}
-              </span>
-            ),
-          },
-        ]}
-        onChange={({ value }) => setExploredOnly(value === 'mine')}
-      />
-      <span className="toolbar-spacer" />
-      <StationPicker
-        network={network}
-        value=""
-        label={t('搜索地图站点')}
-        placeholder={t('搜索站点')}
-        variant="search"
-        onChange={(id) => {
-          setViewedJourney(null);
-          setFocusStation(id);
-          setActiveLine(null);
-        }}
-      />
-      <button
-        className={`filter-btn ${activeLine ? 'active' : ''}`}
-        onClick={() => setLineOpen(true)}
-        aria-label={t('筛选地铁线路')}
-      >
-        {activeLine ? (
-          <i style={{ background: network.lineById.get(activeLine)?.color }} />
-        ) : (
-          <Layers2 size={16} />
-        )}
-        <span>{activeLine ? name(network.lineById.get(activeLine)) : t('线路')}</span>
-        <ChevronDown size={14} />
-      </button>
+      <div className="map-search">
+        <StationPicker
+          network={network}
+          value=""
+          label={t('搜索地图站点')}
+          placeholder={isMobile && locale === 'en-GB' ? t('搜索') : t('搜索站点')}
+          variant="search"
+          onChange={(id) => {
+            invalidate();
+            setFocusStation(network.stationById.get(id) ?? null);
+            setActiveLine(null);
+            setBottomDockOpen(false);
+          }}
+        />
+        <button
+          className={`filter-btn ${activeLine ? 'active' : ''}`}
+          onClick={() => setLineOpen(true)}
+          aria-label={t('筛选地铁线路')}
+        >
+          <SlidersHorizontal size={17} />
+          {!isMobile && <span>{t('线路')}</span>}
+          {!isMobile && <ChevronDown size={14} />}
+        </button>
+      </div>
+      <div className="map-modes">
+        {[
+          { mine: false, Icon: Globe2, label: t('城市线网'), short: t('线网') },
+          { mine: true, Icon: Footprints, label: t('我的足迹'), short: t('足迹') },
+        ].map(({ mine, label, short, Icon }) => (
+          <button
+            key={label}
+            aria-pressed={exploredOnly === mine}
+            aria-label={label}
+            title={label}
+            onClick={() => setExploredOnly(mine)}
+          >
+            <Icon size={16} />
+            <span>{isMobile ? short : label}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 
-  const mapBottom = (
-    <>
-      <div className="map-foot">
-        <div className="legend" aria-label={t('足迹图例')}>
-          <span>
-            <i className="legend-dot" />
-            {t('未点亮')}
-          </span>
-          <span>
-            <i className="legend-dot passed" />
-            {t('途经过')}
-          </span>
-          <span>
-            <i className="legend-dot transfer" />
-            {t('换乘过')}
-          </span>
-          <span>
-            <i className="legend-dot visited" />
-            {t('上下车过')}
-          </span>
-          <span>
-            <i className="legend-line" />
-            {t('已乘区间')}
-          </span>
-        </div>
-        {isMobileMap ? (
-          <button
-            className="icon-btn small dock-close"
-            onClick={() => setBottomDockOpen(false)}
-            aria-label={t('收起图例与线路')}
-          >
-            <ChevronDown size={16} />
-          </button>
-        ) : (
-          <button
-            className="icon-btn small"
-            onClick={() => setHelpOpen(true)}
-            aria-label={t('查看点亮规则')}
-          >
-            <CircleHelp size={16} />
-          </button>
-        )}
+  const legend = (
+    <div className="map-foot">
+      <div className="legend" aria-label={t('足迹图例')}>
+        <span>
+          <i className="legend-dot" />
+          {t('未点亮')}
+        </span>
+        <span>
+          <i className="legend-dot passed" />
+          {t('途经过')}
+        </span>
+        <span>
+          <i className="legend-dot transfer" />
+          {t('换乘过')}
+        </span>
+        <span>
+          <i className="legend-dot visited" />
+          {t('上下车过')}
+        </span>
+        <span>
+          <i className="legend-line" />
+          {t('已乘区间')}
+        </span>
+      </div>
+      {isMobileMap ? (
+        <button
+          className="icon-btn small dock-close"
+          onClick={() => setBottomDockOpen(false)}
+          aria-label={t('收起图例与线路')}
+        >
+          <ChevronDown size={16} />
+        </button>
+      ) : (
+        <button
+          className="icon-btn small"
+          onClick={() => setHelpOpen(true)}
+          aria-label={t('查看点亮规则')}
+        >
+          <CircleHelp size={16} />
+        </button>
+      )}
+    </div>
+  );
+  const lineShortcuts = (
+    <section className="quick-lines">
+      <div className="section-heading">
+        <h2>
+          <Layers2 size={19} />
+          {t('线路速览')}
+        </h2>
+        <button onClick={() => (activeLine ? selectLine(null) : setPage('lines'))}>
+          {activeLine ? t('显示全部线路') : t('查看全部')} <ChevronRight size={14} />
+        </button>
       </div>
       <div className="line-strip">
         {city.lines.map((l) => (
           <button
             title={name(l)}
+            style={lineStyle(l.color)}
+            aria-label={name(l)}
+            aria-pressed={activeLine === l.id}
             key={l.id}
-            className={activeLine === l.id ? 'active' : ''}
-            onClick={() => {
-              setViewedJourney(null);
-              setActiveLine(activeLine === l.id ? null : l.id);
-              setPreview(null);
-            }}
+            onClick={() => selectLine(activeLine === l.id ? null : l.id)}
           >
-            <i style={{ background: l.color }} />
             {name({ names: l.shortNames })}
           </button>
         ))}
       </div>
-    </>
+    </section>
   );
 
   return (
-    <div
-      className={
-        isMobileMap ? (bottomDockOpen ? 'app mobile-map dock-open' : 'app mobile-map') : 'app'
-      }
-    >
-      {!isMobile && (
-        <aside className="rail">
-          <a
-            className="rail-logo"
-            href="#"
-            aria-label={t('全地铁首页')}
-            onClick={(e) => {
-              e.preventDefault();
-              setPage('map');
-            }}
-          >
-            <img src="/favicon.svg" alt="" />
-          </a>
-          <nav className="rail-nav" aria-label={t('主导航')}>
-            {nav.map((item) => (
-              <button
-                key={item.id}
-                className={page === item.id ? 'rail-item selected' : 'rail-item'}
-                aria-current={page === item.id ? 'page' : undefined}
-                onClick={() => setPage(item.id)}
-              >
-                <item.icon size={22} strokeWidth={page === item.id ? 2 : 1.75} />
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </nav>
-          <div className="rail-bottom">
-            <button className="rail-item" onClick={() => setHelpOpen(true)}>
-              <CircleHelp size={22} strokeWidth={1.75} />
-              <span>{t('使用指南')}</span>
-            </button>
-            <button className="rail-item" onClick={() => setSettingsOpen(true)}>
-              <Settings2 size={22} strokeWidth={1.75} />
-              <span>{t('数据管理')}</span>
-            </button>
+    <div className={page === 'map' ? 'app map-page' : 'app'}>
+      {topbar}
+      <main className="page" key={page}>
+        {page !== 'map' && (
+          <div className="page-head">
+            <h1>{page === 'journal' ? t('我的足迹') : t('线路收藏')}</h1>
+            {page === 'lines' && (
+              <span>{t('已乘坐 {0} / {1} 条线路', progress.lines.size, city.lines.length)}</span>
+            )}
           </div>
-        </aside>
-      )}
-      <div className="app-body">
-        {isMobileMap ? (
-          <div className="mobile-top-dock">
-            {topbar}
-            {mapToolbar}
-          </div>
-        ) : (
-          topbar
         )}
-        <main className="page" key={page}>
-          {(!isMobile || page !== 'map') && (
-            <div className="page-head">
-              <div>
-                <h1>{pageCopy.title}</h1>
-                <p>{pageCopy.sub}</p>
-              </div>
-            </div>
-          )}
-          {(storageError || !!(saved.quarantined?.length ?? 0)) && (
-            <div className="banner" role="alert">
-              <AlertCircle size={18} />
-              <span>
-                {(storageError ? t(storageError) : null) ??
-                  t(
-                    '有 {0} 项记录暂不可用，原始内容已保留在备份中，其余足迹可正常记录。',
-                    saved.quarantined?.length ?? 0,
-                  )}
-              </span>
-              <button onClick={() => setSettingsOpen(true)}>
-                {t('管理备份')}
-                <ArrowRight size={14} />
-              </button>
-            </div>
-          )}
-          {page !== 'map' && hero}
-          {page === 'map' ? (
-            <div className="explore">
-              <section className="card map-card">
-                {viewedJourney && (
-                  <div className="active-line">
-                    {t('正在查看已记录旅程')}
-                    <button onClick={() => setViewedJourney(null)}>
-                      <X size={13} />
-                      {t('退出旅程查看')}
-                    </button>
-                  </div>
+        {(storageError || !!(saved.quarantined?.length ?? 0)) && (
+          <div className="banner" role="alert">
+            <AlertCircle size={18} />
+            <span>
+              {(storageError ? t(storageError) : null) ??
+                t(
+                  '有 {0} 项记录暂不可用，原始内容已保留在备份中，其余足迹可正常记录。',
+                  saved.quarantined?.length ?? 0,
                 )}
-                {!isMobileMap && mapToolbar}
-                {activeLine && (
-                  <div className="active-line">
-                    <i style={{ background: network.lineById.get(activeLine)!.color }} />
-                    {t('仅显示')}
-                    <strong>{name(network.lineById.get(activeLine)!)}</strong>
-                    <button onClick={() => setActiveLine(null)}>
-                      <X size={13} />
-                      {t('显示全部线路')}
-                    </button>
-                  </div>
-                )}
-                <MetroMap
-                  key={city.id}
-                  network={network}
-                  progress={progress}
-                  route={preview ?? viewedJourney}
-                  activeLine={activeLine}
-                  exploredOnly={exploredOnly}
-                  focusStation={focusStation}
-                  onStation={lightStation}
-                  manualStationIds={manualStationIds}
-                  onUnlightStation={unlightStation}
-                  onSetEndpoint={setEndpoint}
-                  onAddJourney={isMobile ? () => setPlannerOpen(true) : undefined}
-                  bottomDockOpen={bottomDockOpen}
-                  onToggleBottomDock={
-                    isMobileMap ? () => setBottomDockOpen((open) => !open) : undefined
-                  }
-                />
-                {isMobileMap
-                  ? bottomDockOpen && <div className="mobile-bottom-dock">{mapBottom}</div>
-                  : mapBottom}
-              </section>
-              {!isMobile && (
-                <aside className="side">
-                  {journeyPlanner}
-                  {hero}
-                </aside>
-              )}
-              {!isMobile && showSuggestion && (
-                <section className="card suggest">
-                  <span className="suggest-icon">
-                    <TrainFront size={20} />
-                  </span>
-                  <div>
-                    <h3>
-                      {city.id === 'shanghai'
-                        ? t('穿过江底，去看一眼陆家嘴')
-                        : city.id === 'beijing'
-                          ? t('沿着长安街，去赴一场奇遇')
-                          : t('从熟悉的一站，开始新的探索')}
-                    </h3>
-                    <p>
-                      {city.id === 'shanghai'
-                        ? ['人民广场', '南京东路', '陆家嘴']
-                            .map((local) =>
-                              name(
-                                city.stations.find((station) =>
-                                  station.names.some(
-                                    (n) => n.language === 'zh-CN' && n.value === local,
-                                  ),
-                                ),
-                              ),
-                            )
-                            .join(' → ')
-                        : city.id === 'beijing'
-                          ? ['天安门东', '国贸', '环球度假区']
-                              .map((local) =>
-                                name(
-                                  city.stations.find((station) =>
-                                    station.names.some(
-                                      (n) => n.language === 'zh-CN' && n.value === local,
-                                    ),
-                                  ),
-                                ),
-                              )
-                              .join(' → ')
-                          : `${displayName(suggestion.start)} → ${displayName(suggestion.end)}`}
-                    </p>
-                  </div>
-                  <Button size="small" theme="primary" variant="outline" onClick={useSuggestion}>
-                    {t('试一试')}
-                  </Button>
-                </section>
-              )}
-            </div>
-          ) : page === 'journal' ? (
-            <section className="card panel">
-              <div className="panel-head">
-                <div>
-                  <h2>
-                    {t('全部记录')}
-                    <span className="count">{journeys.length}</span>
-                  </h2>
-                  <p>{t('点击记录查看详情，撤销后足迹会重新计算。')}</p>
+            </span>
+            <button onClick={() => setSettingsOpen(true)}>
+              {t('管理备份')}
+              <ArrowRight size={14} />
+            </button>
+          </div>
+        )}
+        {page !== 'map' && cityProgress}
+        {page === 'map' ? (
+          <div className="explore">
+            <section className="map-workspace" aria-label={t('探索地图')}>
+              {mapToolbar}
+              {viewedJourney && (
+                <div className="active-line">
+                  {t('正在查看已记录旅程')}
+                  <button onClick={() => setViewedJourney(null)}>
+                    <X size={13} />
+                    {t('退出旅程查看')}
+                  </button>
                 </div>
-                <Button size="small" variant="outline" onClick={exportBackup}>
-                  <Download size={14} />
-                  {t('导出备份')}
+              )}
+              {isMobile && preview && (
+                <div className="active-line">
+                  <RouteIcon size={16} />
+                  <strong>
+                    {t(
+                      '{0} 站 · 换乘次数：{1}',
+                      preview.stationIds.length,
+                      preview.transferIds.length,
+                    )}
+                  </strong>
+                  <button onClick={() => setPlannerOpen(true)}>{t('查看路线')}</button>
+                  <button aria-label={t('关闭路线预览')} onClick={invalidate}>
+                    <X size={15} />
+                  </button>
+                </div>
+              )}
+              {activeLine && (
+                <div className="active-line">
+                  <i style={{ background: network.lineById.get(activeLine)!.color }} />
+                  {t('仅显示')}
+                  <strong>{name(network.lineById.get(activeLine)!)}</strong>
+                  <button onClick={() => selectLine(null)}>
+                    <X size={13} />
+                    {t('显示全部线路')}
+                  </button>
+                </div>
+              )}
+              <MetroMap
+                key={city.id}
+                network={network}
+                progress={progress}
+                route={preview ?? viewedJourney}
+                activeLine={activeLine}
+                exploredOnly={exploredOnly}
+                focusStation={focusStation}
+                onStation={lightStation}
+                manualStationIds={manualStationIds}
+                onUnlightStation={unlightStation}
+                onSetEndpoint={setEndpoint}
+                onDismissStation={() => setFocusStation(null)}
+                bottomDockOpen={bottomDockOpen}
+                onToggleBottomDock={
+                  isMobileMap ? () => setBottomDockOpen((open) => !open) : undefined
+                }
+              />
+              {!isMobile && legend}
+              {isMobile && bottomDockOpen && (
+                <div className="mobile-bottom-dock">
+                  {legend}
+                  {lineShortcuts}
+                </div>
+              )}
+            </section>
+            {isMobile ? (
+              <button className="mobile-progress" onClick={() => setPage('journal')}>
+                <span>
+                  <strong key={percentage}>
+                    {percentage}
+                    <small>%</small>
+                  </strong>
+                  {t('已点亮 {0} / {1} 站', progress.litStations.size, city.stations.length)}
+                </span>
+                <img src="/metro.svg" alt="" />
+              </button>
+            ) : (
+              <aside className="side">
+                {cityProgress}
+                {journeyPlanner}
+                {lineShortcuts}
+                <div className="map-note">
+                  <span>{t('示意线网，非实时导航')}</span>
+                  <button onClick={() => setHelpOpen(true)}>
+                    {t('数据说明')} <ArrowUpRight size={13} />
+                  </button>
+                </div>
+              </aside>
+            )}
+          </div>
+        ) : page === 'journal' ? (
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h2>
+                  {t('全部记录')}
+                  <span className="count">{journeys.length}</span>
+                </h2>
+              </div>
+              <Button size="small" variant="outline" onClick={exportBackup}>
+                <Download size={14} />
+                {t('导出备份')}
+              </Button>
+            </div>
+            {journeys.length ? (
+              <div className="records">
+                {journeys.map((j) => (
+                  <article className="record" key={j.id}>
+                    <span className={`record-icon ${j.kind}`}>
+                      {j.kind === 'trip' ? <RouteIcon size={19} /> : <MapPin size={19} />}
+                    </span>
+                    <button className="record-main" onClick={() => setJourneyDetail(j)}>
+                      <h3>
+                        {displayName(j.stationIds[0])}
+                        {j.kind === 'trip' && (
+                          <>
+                            <ArrowRight size={15} />
+                            {displayName(j.stationIds.at(-1)!)}
+                          </>
+                        )}
+                      </h3>
+                      <p>
+                        {j.kind === 'trip'
+                          ? t(
+                              '{0} 站 · {1} 个区间 · {2} 次换乘',
+                              j.stationIds.length,
+                              j.segmentIds.length,
+                              j.transferIds.length,
+                            )
+                          : t('单站点亮 · 上下车过')}
+                        {' · '}
+                        {shortDate(j.createdAt)}
+                      </p>
+                    </button>
+                    <button
+                      className="icon-btn"
+                      aria-label={t('撤销{0}记录', displayName(j.stationIds[0]))}
+                      onClick={() => setDeleteId(j.id)}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                    <ChevronRight size={18} className="record-chevron" />
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="empty">
+                <div className="empty-icon">
+                  <Footprints size={30} />
+                </div>
+                <h3>{t('还没有足迹')}</h3>
+                <p>{t('在地图上点亮一个站点，或记录一段完整旅程。')}</p>
+                <Button theme="primary" onClick={() => setPage('map')}>
+                  {t('去探索地图')}
                 </Button>
               </div>
-              {journeys.length ? (
-                <div className="records">
-                  {journeys.map((j) => (
-                    <article className="record" key={j.id}>
-                      <span className={`record-icon ${j.kind}`}>
-                        {j.kind === 'trip' ? <RouteIcon size={19} /> : <MapPin size={19} />}
+            )}
+          </section>
+        ) : (
+          <section>
+            <div className="lines-grid">
+              {city.lines.map((line) => {
+                const stationLit = line.stationIds.filter((id) =>
+                  progress.litStations.has(id),
+                ).length;
+                const ratio = line.stationIds.length ? stationLit / line.stationIds.length : 0;
+                const shortName = name({ names: line.shortNames });
+                return (
+                  <button className="line-card" key={line.id} onClick={() => selectLine(line.id)}>
+                    <div className="line-card-top">
+                      <span className="line-badge" style={lineStyle(line.color)}>
+                        {shortName.length <= 4 ? shortName : <TrainFront size={17} />}
                       </span>
-                      <button className="record-main" onClick={() => setJourneyDetail(j)}>
-                        <h3>
-                          {displayName(j.stationIds[0])}
-                          {j.kind === 'trip' && (
-                            <>
-                              <ArrowRight size={15} />
-                              {displayName(j.stationIds.at(-1)!)}
-                            </>
-                          )}
-                        </h3>
-                        <p>
-                          {j.kind === 'trip'
-                            ? t(
-                                '{0} 站 · {1} 个区间 · {2} 次换乘',
-                                j.stationIds.length,
-                                j.segmentIds.length,
-                                j.transferIds.length,
-                              )
-                            : t('单站点亮 · 上下车过')}
-                          {' · '}
-                          {shortDate(j.createdAt)}
-                        </p>
-                      </button>
-                      <button
-                        className="icon-btn"
-                        aria-label={t('撤销{0}记录', displayName(j.stationIds[0]))}
-                        onClick={() => setDeleteId(j.id)}
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                      <ChevronRight size={18} className="record-chevron" />
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <div className="empty">
-                  <div className="empty-icon">
-                    <Footprints size={30} />
-                  </div>
-                  <h3>{t('还没有足迹')}</h3>
-                  <p>{t('在地图上点亮一个站点，或记录一段完整旅程。')}</p>
-                  <Button theme="primary" onClick={() => setPage('map')}>
-                    {t('去探索地图')}
-                  </Button>
-                </div>
-              )}
-            </section>
-          ) : (
-            <section>
-              <div className="lines-grid">
-                {city.lines.map((line) => {
-                  const stationLit = line.stationIds.filter((id) =>
-                    progress.litStations.has(id),
-                  ).length;
-                  const ratio = line.stationIds.length ? stationLit / line.stationIds.length : 0;
-                  return (
-                    <button
-                      className="line-card"
-                      key={line.id}
-                      onClick={() => {
-                        setViewedJourney(null);
-                        setActiveLine(line.id);
-                        setPreview(null);
-                        setPage('map');
-                      }}
-                    >
-                      <div className="line-card-top">
-                        <span className="line-badge" style={{ background: line.color }}>
-                          {name({ names: line.shortNames })}
-                        </span>
-                        <ArrowUpRight size={16} />
-                      </div>
-                      <h3>{name(line)}</h3>
-                      <p>{t('{0} 个站点 · {1}', line.stationIds.length, lineKind[line.kind])}</p>
-                      <div className="meter">
-                        <i style={{ width: `${ratio * 100}%`, background: line.color }} />
-                      </div>
-                      <div className="line-card-foot">
-                        <span>{t('已点亮 {0} / {1} 站', stationLit, line.stationIds.length)}</span>
-                        <strong>{Math.round(ratio * 100)}%</strong>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-          {(!isMobile || page !== 'map') && (
-            <footer className="footer">
-              <span>{t('全地铁 MetroListo · 从一站，到一城。')}</span>
-              {locale === 'zh-CN' && <span>浙ICP备2025209903号-3A</span>}
-              <span>
-                {t('示意线网，非实时导航')}
-                <button onClick={() => setHelpOpen(true)}>
-                  {t('数据说明')}
-                  <ArrowUpRight size={13} />
-                </button>
-              </span>
-            </footer>
-          )}
-        </main>
-      </div>
+                      <LineTrace line={line} network={network} />
+                    </div>
+                    <h3>
+                      {name(line)} <ArrowUpRight size={14} />
+                    </h3>
+                    <p>{t('{0} 个站点 · {1}', line.stationIds.length, lineKind[line.kind])}</p>
+                    <div className="meter">
+                      <i style={{ width: `${ratio * 100}%`, background: line.color }} />
+                    </div>
+                    <div className="line-card-foot">
+                      <span>{t('已点亮 {0} / {1} 站', stationLit, line.stationIds.length)}</span>
+                      <strong>{Math.round(ratio * 100)}%</strong>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+        {page !== 'map' && (
+          <footer className="footer">
+            <span>{t('全地铁 MetroListo · 从一站，到一城。')}</span>
+            {locale === 'zh-CN' && <span>浙ICP备2025209903号-3A</span>}
+            <span>
+              {t('示意线网，非实时导航')}
+              <button onClick={() => setHelpOpen(true)}>
+                {t('数据说明')}
+                <ArrowUpRight size={13} />
+              </button>
+            </span>
+          </footer>
+        )}
+      </main>
       {isMobile && (
-        <TabBar
-          className="mobile-tabbar"
-          safeAreaInsetBottom={false}
-          value={page}
-          split={false}
-          shape="round"
-          zIndex={100}
-          theme="tag"
-          onChange={(value) => setPage(value as Page)}
-        >
-          {nav.map((item) => (
-            <TabBarItem key={item.id} value={item.id} icon={<item.icon size={22} />}>
-              {item.label}
-            </TabBarItem>
-          ))}
-        </TabBar>
+        <div className="mobile-dock">
+          {navigation}
+          <button
+            className="record-trip"
+            aria-label={preview ? t('查看路线') : t('记录旅程')}
+            title={preview ? t('查看路线') : t('记录旅程')}
+            aria-haspopup="dialog"
+            onClick={() => {
+              setPage('map');
+              setBottomDockOpen(false);
+              setPlannerOpen(true);
+            }}
+          >
+            {preview ? <RouteIcon size={26} /> : <Plus size={30} />}
+          </button>
+        </div>
       )}
       {isMobileMap && (
         <Popup
@@ -1177,27 +1136,20 @@ export default function App() {
       </Popup>
       <Popup
         visible={lineOpen}
-        placement="bottom"
+        placement={isMobile ? 'bottom' : 'center'}
         onClose={() => setLineOpen(false)}
         destroyOnClose
         className="app-popup"
       >
-        <div className="sheet bottom">
+        <div className="sheet wide">
           <div className="sheet-head">
             <div>
               <h2>{t('筛选线路')}</h2>
-              <p>{t('只显示一条线路及其站点。')}</p>
             </div>
             {closeButton(t('关闭线路选择'), () => setLineOpen(false))}
           </div>
           <div className="line-grid">
-            <button
-              className={!activeLine ? 'selected' : ''}
-              onClick={() => {
-                setActiveLine(null);
-                setLineOpen(false);
-              }}
-            >
+            <button className={!activeLine ? 'selected' : ''} onClick={() => selectLine(null)}>
               <Globe2 size={16} />
               <span>{t('全部线路')}</span>
             </button>
@@ -1205,12 +1157,7 @@ export default function App() {
               <button
                 key={l.id}
                 className={activeLine === l.id ? 'selected' : ''}
-                onClick={() => {
-                  setViewedJourney(null);
-                  setActiveLine(l.id);
-                  setPreview(null);
-                  setLineOpen(false);
-                }}
+                onClick={() => selectLine(l.id)}
               >
                 <i style={{ background: l.color }} />
                 <span>{name(l)}</span>
@@ -1428,7 +1375,9 @@ export default function App() {
                     setVia([]);
                   }
                   setFocusStation(
-                    journeyDetail.kind === 'station' ? journeyDetail.stationIds[0] : null,
+                    journeyDetail.kind === 'station'
+                      ? (network.stationById.get(journeyDetail.stationIds[0]) ?? null)
+                      : null,
                   );
                   setJourneyDetail(null);
                 }}

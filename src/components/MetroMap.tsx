@@ -11,6 +11,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
+import { lineStyle } from '../lib/lineStyle';
 import { isInterchange, type Network } from '../lib/network';
 import {
   cubicArrow,
@@ -21,6 +22,7 @@ import {
   type StationSpan,
 } from '../lib/mapGeometry';
 import { labelLineOverlap } from '../lib/mapLabels';
+import { lightingDensity, lightingRadius } from '../lib/mapDensity';
 import type { Progress, Route, Station } from '../types';
 import { mapRivers } from '../data/rivers';
 
@@ -30,24 +32,35 @@ interface Props {
   route: Route | null;
   activeLine: string | null;
   exploredOnly: boolean;
-  focusStation: string | null;
+  focusStation: Station | null;
+  onDismissStation?: () => void;
   onStation: (station: Station) => void;
   manualStationIds: Set<string>;
   onUnlightStation: (station: Station) => void;
   onSetEndpoint: (id: string, kind: 'from' | 'to') => void;
-  onAddJourney?: () => void;
   bottomDockOpen?: boolean;
   onToggleBottomDock?: () => void;
 }
 
 const COLOR = {
-  visited: '#0052d9',
+  visited: '#155be7',
   transferred: '#e37318',
   passed: '#7aa0f2',
   idle: '#b4bac4',
-  dim: '#e1e4ea',
-  halo: '#fafbfc',
+  dim: '#d5dbe4',
+  halo: '#f9fbfd',
 };
+
+function blend(from: string, to: string, amount: number) {
+  if (!amount) return from;
+  if (amount === 1) return to;
+  const channels = [1, 3, 5].map((i) => {
+    const a = parseInt(from.slice(i, i + 2), 16);
+    const b = parseInt(to.slice(i, i + 2), 16);
+    return Math.round(a + (b - a) * amount);
+  });
+  return `rgb(${channels.join(',')})`;
+}
 
 function StationMarker({
   station,
@@ -107,10 +120,10 @@ export default function MetroMap({
   exploredOnly,
   focusStation,
   onStation,
+  onDismissStation,
   manualStationIds,
   onUnlightStation,
   onSetEndpoint,
-  onAddJourney,
   bottomDockOpen,
   onToggleBottomDock,
 }: Props) {
@@ -129,17 +142,36 @@ export default function MetroMap({
         .map((s) => s.id),
     );
   }, [network, city]);
-  const frame = useRef<HTMLDivElement>(null),
-    svgRef = useRef<SVGSVGElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 900, height: 570 });
-  const [view, setView] = useState({
-    x: city.center[0],
-    y: city.center[1],
-    width: window.innerWidth <= 760 ? 1250 : 2050,
-  });
+  const mobile = !!onToggleBottomDock;
+  const home = useMemo(() => {
+    const [x, y] = city.center;
+    // Match the scale to the density of stations in the centre, not to distant branches.
+    const radii = city.stations.map((s) => Math.hypot(s.x - x, s.y - y)).sort((a, b) => a - b);
+    const density = Math.max(0.72, Math.min(1.7, Math.sqrt((radii[30] ?? 500) / 320)));
+    const width = density * Math.max(720, size.width * 1.56, size.height * 1.1);
+    return { x, y, width };
+  }, [city, size]);
+  const [view, setView] = useState({ x: city.center[0], y: city.center[1], width: 2050 });
+  const centered = useRef(true);
+  const beforeFilter = useRef<{ view: typeof view; centered: boolean } | null>(null);
   const [selected, setSelected] = useState<Station | null>(null);
+  const dismissStation = () => {
+    setSelected(null);
+    onDismissStation?.();
+  };
   const [labelsOn, setLabelsOn] = useState(true);
   const [expanded, setExpanded] = useState(false);
+  const maxWidth = useMemo(() => {
+    const xs = city.stations.map((s) => s.x);
+    const ys = city.stations.map((s) => s.y);
+    return Math.max(
+      6000,
+      2 * (Math.max(...xs) - Math.min(...xs)),
+      (2 * (Math.max(...ys) - Math.min(...ys)) * size.width) / size.height,
+    );
+  }, [city, size]);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const moved = useRef(false);
   const gestureStart = useRef({ x: 0, y: 0 });
@@ -147,10 +179,26 @@ export default function MetroMap({
   const routeEdges = useMemo(() => new Set(route?.segmentIds), [route]);
   const routeStations = useMemo(() => new Set(route?.stationIds), [route]);
   const scale = view.width / size.width;
+  const radii = useMemo(
+    () => lightingRadius(city.stations, progress.litStations),
+    [city, progress.litStations],
+  );
+  const density = useMemo(() => {
+    const values = new Map<string, number>();
+    if (!route && !activeLine) {
+      for (const [id, radius] of radii) {
+        values.set(id, lightingDensity(radius, scale) * (exploredOnly ? 0.55 : 1));
+      }
+    }
+    return values;
+  }, [radii, scale, route, activeLine, exploredOnly]);
 
   useEffect(() => {
-    if (onAddJourney) setExpanded(false);
-  }, [onAddJourney]);
+    if (mobile) setExpanded(false);
+  }, [mobile]);
+  useEffect(() => {
+    if (centered.current) setView(home);
+  }, [home]);
 
   useEffect(() => {
     const observer = new ResizeObserver((entries) => {
@@ -177,43 +225,67 @@ export default function MetroMap({
       minY = Math.min(...ys),
       maxY = Math.max(...ys);
     // Reserve screen space for the floating toolbar and controls, even on very large networks.
-    const usableHeight = onAddJourney
-      ? Math.max(size.height * 0.56, size.height - 210)
-      : Math.max(size.height * 0.6, size.height - 140);
+    const top = expanded ? 30 : (mobile ? 132 : 165) + (activeLine || route ? 46 : 0);
+    const bottom = expanded ? 30 : mobile ? 174 : 80;
+    const usableHeight = Math.max(size.height * 0.36, size.height - top - bottom);
+    const usableWidth = Math.max(size.width * 0.68, size.width - 140);
+    const width = Math.max(
+      540,
+      ((maxX - minX + 40) * size.width) / usableWidth,
+      ((maxY - minY + 40) * size.width) / usableHeight,
+    );
+    centered.current = false;
     setView({
       x: (minX + maxX) / 2,
-      y: (minY + maxY) / 2,
-      width: Math.max(650, maxX - minX + 240, ((maxY - minY + 200) * size.width) / usableHeight),
+      y: (minY + maxY) / 2 - ((top - bottom) * width) / size.width / 2,
+      width,
     });
   };
 
   useEffect(() => {
     if (focusStation) {
-      const s = network.stationById.get(focusStation);
-      if (s) {
-        setSelected(s);
-        setView({ x: s.x, y: s.y, width: 900 });
-      }
+      setSelected(focusStation);
+      centered.current = false;
+      setView({
+        x: focusStation.x,
+        y: focusStation.y + (mobile ? 95 : 0),
+        width: mobile ? 560 : 1020,
+      });
     }
   }, [focusStation, network]);
 
   useEffect(() => {
-    if (route) fit(route.stationIds, route.segmentIds);
+    if (route) {
+      setSelected(null);
+      fit(route.stationIds, route.segmentIds);
+    }
   }, [route, size.width, size.height]); // keep the full route visible after layout changes
   useEffect(() => {
-    if (activeLine) fit(network.lineById.get(activeLine)?.stationIds);
-  }, [activeLine]);
+    if (activeLine) {
+      beforeFilter.current ??= { view, centered: centered.current };
+      setSelected(null);
+      fit(network.lineById.get(activeLine)?.stationIds);
+    } else if (beforeFilter.current) {
+      if (!focusStation && !route) {
+        centered.current = beforeFilter.current.centered;
+        setView(centered.current ? home : beforeFilter.current.view);
+      }
+      beforeFilter.current = null;
+    }
+  }, [activeLine, size.width, size.height]);
 
   useEffect(() => {
     const el = frame.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.target instanceof Element && e.target.closest('.station-popover')) return;
       e.preventDefault();
+      centered.current = false;
       const rect = el.getBoundingClientRect();
       const px = (e.clientX - rect.left) / rect.width - 0.5,
         py = (e.clientY - rect.top) / rect.height - 0.5;
       setView((v) => {
-        const width = Math.min(6000, Math.max(360, v.width * Math.exp(e.deltaY * 0.0015)));
+        const width = Math.min(maxWidth, Math.max(360, v.width * Math.exp(e.deltaY * 0.0015)));
         return {
           width,
           x: v.x + px * (v.width - width),
@@ -223,23 +295,62 @@ export default function MetroMap({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [maxWidth]);
 
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setExpanded(false);
         setSelected(null);
+        onDismissStation?.();
       }
     };
     window.addEventListener('keydown', handle);
     return () => window.removeEventListener('keydown', handle);
-  }, []);
+  }, [onDismissStation]);
 
+  // Measure controls on layout changes only. During pan/zoom their screen bounds
+  // can be projected into map coordinates without reading layout on each frame.
+  const [obstacles, setObstacles] = useState<DOMRect[]>([]);
+  useEffect(() => {
+    const el = frame.current;
+    const app = el?.closest('.map-page');
+    if (!el || !app) return;
+    const controls = expanded
+      ? el.querySelectorAll('.map-ctl')
+      : app.querySelectorAll(
+          '.topbar > *, .map-toolbar > *, .map-ctl, .mobile-progress, .mobile-dock, .active-line, .map-workspace > .map-foot',
+        );
+    const observer = new ResizeObserver(() => {
+      const origin = el.getBoundingClientRect();
+      setObstacles(
+        Array.from(controls, (c) => {
+          const rect = c.getBoundingClientRect();
+          return new DOMRect(
+            rect.left - origin.left,
+            rect.top - origin.top,
+            rect.width,
+            rect.height,
+          );
+        }).filter((r) => r.width > 0),
+      );
+    });
+    controls.forEach((control) => observer.observe(control));
+    return () => observer.disconnect();
+  }, [size, mobile, expanded, activeLine, route, locale, selected, bottomDockOpen]);
+
+  const stationNames = useMemo(
+    () => new Map(city.stations.map((s) => [s.id, name(s)])),
+    [city, name],
+  );
   const labels = useMemo(() => {
     if (!labelsOn) return [];
-    const fontSize = Math.max(16, scale * 10.5);
-    const boxes: { x: number; y: number; w: number; h: number }[] = [];
+    const boxes = obstacles.map((r) => ({
+      x: view.x - view.width / 2 + r.left * scale,
+      y: view.y - height / 2 + r.top * scale,
+      w: r.width * scale,
+      h: r.height * scale,
+    }));
     return [...city.stations]
       .filter(
         (s) =>
@@ -258,13 +369,17 @@ export default function MetroMap({
       })
       .flatMap((s) => {
         if (activeLine && !network.lineById.get(activeLine)!.stationIds.includes(s.id)) return [];
+        const quiet = s.id === selected?.id ? 0 : (density.get(s.id) ?? 0);
+        const fontSize = Math.max(16 - quiet * 1.5, scale * 12);
+        const spacingX = 8 + quiet * scale * 9;
+        const spacingY = 5 + quiet * scale * 6;
         const w =
-            Array.from(name(s)).reduce(
+            Array.from(stationNames.get(s.id)!).reduce(
               (width, char) => width + (/[^\x00-\x7F]/.test(char) ? 1 : 0.62),
               0,
             ) * fontSize,
           h = fontSize * 1.3,
-          gap = 12 + (spans.get(s.id)?.padding ?? 0);
+          gap = Math.max(14, scale * 7) + (spans.get(s.id)?.padding ?? 0);
         const span = spans.get(s.id),
           [cx, cy] = span?.center ?? [s.x, s.y],
           minX = span ? Math.min(span.from[0], span.to[0]) : s.x,
@@ -293,25 +408,35 @@ export default function MetroMap({
             p.y + h <= view.y + height / 2 - scale * 8 &&
             !boxes.some(
               (b) =>
-                p.x < b.x + b.w + 8 &&
-                p.x + w + 8 > b.x &&
-                p.y < b.y + b.h + 5 &&
-                p.y + h + 5 > b.y,
+                p.x < b.x + b.w + spacingX &&
+                p.x + w + spacingX > b.x &&
+                p.y < b.y + b.h + spacingY &&
+                p.y + h + spacingY > b.y,
             ),
         );
-        // Prefer clear space, but retain a readable label when every position crosses a line.
-        const box = candidates
-          .map((position) => ({ position, overlap: lineOverlap({ ...position, w, h }) }))
-          .sort((a, b) => a.overlap - b.overlap)[0]?.position;
-        if (!box) return [];
+        // Keep interchange names, but avoid painting ordinary names across busy tracks.
+        let box;
+        let best = Infinity;
+        for (const position of candidates) {
+          const overlap = lineOverlap({ ...position, w, h });
+          if (overlap < best) {
+            best = overlap;
+            box = position;
+          }
+          if (!overlap) break;
+        }
+        if (!box || (quiet > 0.5 && !interchanges.has(s.id) && best > fontSize)) return [];
         boxes.push({ ...box, w, h });
-        return [{ station: s, x: box.x, y: box.y + h * 0.77, fontSize }];
+        return [{ station: s, x: box.x, y: box.y + h * 0.77, fontSize, quiet }];
       });
   }, [
     view,
     size,
     city,
     labelsOn,
+    stationNames,
+    density,
+    obstacles,
     selected,
     activeLine,
     progress,
@@ -326,8 +451,10 @@ export default function MetroMap({
     name,
   ]);
 
-  const zoom = (factor: number) =>
-    setView((v) => ({ ...v, width: Math.max(360, Math.min(6000, v.width * factor)) }));
+  const zoom = (factor: number) => {
+    centered.current = false;
+    setView((v) => ({ ...v, width: Math.max(360, Math.min(maxWidth, v.width * factor)) }));
+  };
   const canSelect = (s: Station) =>
     (!activeLine || network.lineById.get(activeLine)!.stationIds.includes(s.id)) &&
     (!route || routeStations.has(s.id));
@@ -342,121 +469,12 @@ export default function MetroMap({
 
   const hasPopover = !!selected && canSelect(selected);
 
-  return (
-    <div
-      ref={frame}
-      className={`map-frame ${expanded ? 'expanded' : ''} ${hasPopover ? 'has-popover' : ''}`.trim()}
-    >
-      <svg
-        ref={svgRef}
-        className="network-svg"
-        viewBox={`${view.x - view.width / 2} ${view.y - height / 2} ${view.width} ${height}`}
-        role="group"
-        aria-label={t('{0}地铁示意图，可拖动和缩放，点击站点单独点亮', name(city))}
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.target !== e.currentTarget) return;
-          const delta = view.width * 0.1;
-          if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-'].includes(e.key))
-            e.preventDefault();
-          if (e.key === '+') zoom(0.8);
-          if (e.key === '-') zoom(1.25);
-          if (e.key.startsWith('Arrow'))
-            setView((v) => ({
-              ...v,
-              x: v.x + (e.key === 'ArrowLeft' ? -delta : e.key === 'ArrowRight' ? delta : 0),
-              y: v.y + (e.key === 'ArrowUp' ? -delta : e.key === 'ArrowDown' ? delta : 0),
-            }));
-        }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          if (!pointers.current.size) {
-            moved.current = false;
-            gestureStart.current = { x: e.clientX, y: e.clientY };
-          }
-          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const old = pointers.current.get(e.pointerId);
-          if (!old) return;
-          const dx = e.clientX - old.x,
-            dy = e.clientY - old.y;
-          if (
-            Math.hypot(e.clientX - gestureStart.current.x, e.clientY - gestureStart.current.y) > 5
-          )
-            moved.current = true;
-          if (pointers.current.size === 2) {
-            const other = [...pointers.current.entries()].find(([id]) => id !== e.pointerId)![1];
-            const before = Math.hypot(old.x - other.x, old.y - other.y),
-              after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
-            if (before > 0 && after > 0) zoom(before / after);
-            moved.current = true;
-          } else if (moved.current)
-            setView((v) => ({
-              ...v,
-              x: v.x - (dx * v.width) / size.width,
-              y: v.y - (dy * v.width) / size.width,
-            }));
-          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        }}
-        onPointerUp={(e) => {
-          if (!pointers.current.has(e.pointerId)) return;
-          // Pointer capture targets the SVG, so hit-test the release position for stations.
-          if (!moved.current) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const x = view.x + (e.clientX - rect.left - rect.width / 2) * scale;
-            const y = view.y + (e.clientY - rect.top - rect.height / 2) * scale;
-            const hits = city.stations
-              .filter(canSelect)
-              .map((station) => ({
-                station,
-                distance: stationMarkerDistance(station, spans.get(station.id), [x, y]),
-                radius: Math.max((interchanges.has(station.id) ? 8.8 : 5.7) + 7, scale * 9),
-              }))
-              .filter(({ distance, radius }) => distance <= radius)
-              .sort((a, b) => a.distance - b.distance);
-            if (hits[0]) selectStation(hits[0].station);
-          }
-          pointers.current.delete(e.pointerId);
-        }}
-        onPointerCancel={(e) => {
-          pointers.current.delete(e.pointerId);
-          moved.current = true;
-        }}
-      >
-        <defs>
-          <pattern id={`dots-${city.id}`} width="40" height="40" patternUnits="userSpaceOnUse">
-            <circle cx="1" cy="1" r="1.2" fill="#c9cfd8" opacity=".5" />
-          </pattern>
-        </defs>
-        <rect
-          x={view.x - view.width / 2}
-          y={view.y - height / 2}
-          width={view.width}
-          height={height}
-          fill={`url(#dots-${city.id})`}
-        />
-        {river && (
-          <g pointerEvents="none">
-            <path
-              d={cubicPath(river.points)}
-              fill="none"
-              stroke="#e8f0f6"
-              strokeWidth={river.width}
-            />
-            <text
-              x={river.label.point[0]}
-              y={river.label.point[1]}
-              fill="#a9bfcd"
-              fontSize="20"
-              letterSpacing="8"
-              transform={`rotate(${river.label.angle} ${river.label.point.join(' ')})`}
-            >
-              {t(river.name)}
-            </text>
-          </g>
-        )}
+  // Adjacent sections must meet at the same width regardless of visit history.
+  const trackWidth = Math.max(5.4, scale * 2.2);
+  // Panning changes the viewBox and visible names, not the underlying geometry.
+  const networkLayer = useMemo(
+    () => (
+      <>
         <g fill="none" strokeLinecap="round" strokeLinejoin="round">
           {city.segments.map((edge) => {
             const line = network.lineById.get(edge.lineId)!;
@@ -469,8 +487,13 @@ export default function MetroMap({
               [a.x, a.y],
               [b.x, b.y],
             ];
-            const color = exploredOnly && !isLit && !isRoute ? COLOR.dim : line.color;
-            const strokeWidth = Math.max(isRoute ? 9 : isLit ? 8 : 5.5, scale * 1.1);
+            const showHistory = !route && progress.segments.size > 0;
+            let color = line.color;
+            if (!isLit && !isRoute) {
+              if (exploredOnly && !activeLine) color = COLOR.dim;
+              else if (!exploredOnly && showHistory) color = blend(line.color, COLOR.halo, 0.62);
+            }
+            const strokeWidth = isRoute ? Math.max(9, trackWidth) : trackWidth;
             // Place a direction arrow on the longest straight leg, clear of station markers.
             const arrow = edge.oneWay
               ? edge.curve === 'cubic'
@@ -489,7 +512,9 @@ export default function MetroMap({
             return (
               <g
                 key={edge.id}
-                opacity={dim ? 0.12 : isLit || isRoute ? 1 : exploredOnly ? 0.7 : 0.7}
+                opacity={
+                  dim ? 0.11 : isRoute || activeLine || exploredOnly || showHistory ? 1 : 0.89
+                }
               >
                 {edge.curve === 'cubic' ? (
                   <path
@@ -514,10 +539,7 @@ export default function MetroMap({
                     stroke={COLOR.halo}
                     strokeWidth={Math.max(1.5, scale)}
                   >
-                    <title>
-                      {name(a)} → {name(b)}
-                      {t('· 单向运行')}
-                    </title>
+                    <title>{`${name(a)} → ${name(b)} ${t('· 单向运行')}`}</title>
                   </path>
                 )}
               </g>
@@ -532,14 +554,26 @@ export default function MetroMap({
               interchange = interchanges.has(s.id);
             const inRoute = routeStations.has(s.id),
               inLine = !activeLine || network.lineById.get(activeLine)!.stationIds.includes(s.id);
-            const r = interchange ? 8.8 : 5.7;
+            const quiet = s.id === selected?.id ? 0 : (density.get(s.id) ?? 0);
+            const radius = Math.max(
+              interchange ? 9 : 5.8,
+              Math.min(scale, 5) * (interchange ? 4.5 : 3),
+            );
+            const markerScale = 1 - 0.28 * quiet;
+            const r = radius * markerScale;
+            const idleColor =
+              !exploredOnly || activeLine
+                ? interchange
+                  ? '#374359'
+                  : network.stationLines.get(s.id)?.[0]?.color
+                : COLOR.idle;
             const color = state?.visited
               ? COLOR.visited
               : state?.transferred
                 ? COLOR.transferred
                 : state?.passed
                   ? COLOR.passed
-                  : COLOR.idle;
+                  : (idleColor ?? COLOR.idle);
             const opacity = !inLine || (route && !inRoute) ? 0.2 : 1;
             return (
               <g
@@ -566,19 +600,20 @@ export default function MetroMap({
                 opacity={opacity}
               >
                 <title>
-                  {name(s)} · {network.stationLines.get(s.id)!.map(name).join(' / ')}
-                  {state?.visited
-                    ? t(' · 已上下车')
-                    : state?.transferred
-                      ? t(' · 已换乘')
-                      : state?.passed
-                        ? t(' · 已途经')
-                        : ''}
+                  {`${stationNames.get(s.id)} · ${network.stationLines.get(s.id)!.map(name).join(' / ')}${
+                    state?.visited
+                      ? t(' · 已上下车')
+                      : state?.transferred
+                        ? t(' · 已换乘')
+                        : state?.passed
+                          ? t(' · 已途经')
+                          : ''
+                  }`}
                 </title>
                 <StationMarker
                   station={s}
                   span={span}
-                  r={Math.max(r + 7, scale * 9)}
+                  r={Math.max(radius + 7, scale * 9)}
                   fill="transparent"
                 />
                 {selected?.id === s.id && (
@@ -595,17 +630,23 @@ export default function MetroMap({
                   span={span}
                   r={r}
                   fill={state?.visited ? COLOR.visited : state?.transferred ? '#fff1e9' : 'white'}
-                  stroke={inRoute ? COLOR.visited : color}
-                  strokeWidth={interchange ? 2.4 : 1.8}
+                  stroke={
+                    inRoute
+                      ? COLOR.visited
+                      : state?.visited
+                        ? blend(COLOR.visited, '#ffffff', quiet)
+                        : color
+                  }
+                  strokeWidth={Math.max(interchange ? 2.6 : 2.1, Math.min(scale, 4) * 1.4)}
                 />
                 {interchange && (
-                  <circle cx={cx} cy={cy} r="3.1" fill={state?.visited ? 'white' : color} />
+                  <circle cx={cx} cy={cy} r={r * 0.34} fill={state?.visited ? 'white' : color} />
                 )}
                 {state?.visited && state.transferred && (
                   <circle
-                    cx={cx + 6}
-                    cy={cy - 6}
-                    r="3.4"
+                    cx={cx + 6 * markerScale}
+                    cy={cy - 6 * markerScale}
+                    r={3.4 - 0.6 * quiet}
                     fill={COLOR.transferred}
                     stroke="white"
                     strokeWidth="1"
@@ -615,21 +656,179 @@ export default function MetroMap({
             );
           })}
         </g>
+      </>
+    ),
+    [
+      city,
+      network,
+      name,
+      stationNames,
+      t,
+      scale,
+      trackWidth,
+      density,
+      progress,
+      activeLine,
+      exploredOnly,
+      route,
+      routeEdges,
+      routeStations,
+      interchanges,
+      spans,
+      selected,
+      onStation,
+    ],
+  );
+
+  return (
+    <div
+      ref={frame}
+      className={`map-frame ${expanded ? 'expanded' : ''} ${hasPopover ? 'has-popover' : ''}`.trim()}
+    >
+      <svg
+        className="network-svg"
+        viewBox={`${view.x - view.width / 2} ${view.y - height / 2} ${view.width} ${height}`}
+        role="group"
+        aria-label={t('{0}地铁示意图，可拖动和缩放，点击站点单独点亮', name(city))}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          const delta = view.width * 0.1;
+          if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-'].includes(e.key))
+            e.preventDefault();
+          if (e.key === '+') zoom(0.8);
+          if (e.key === '-') zoom(1.25);
+          if (e.key.startsWith('Arrow')) centered.current = false;
+          if (e.key.startsWith('Arrow'))
+            setView((v) => ({
+              ...v,
+              x: v.x + (e.key === 'ArrowLeft' ? -delta : e.key === 'ArrowRight' ? delta : 0),
+              y: v.y + (e.key === 'ArrowUp' ? -delta : e.key === 'ArrowDown' ? delta : 0),
+            }));
+        }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          if (!pointers.current.size) {
+            moved.current = false;
+            gestureStart.current = { x: e.clientX, y: e.clientY };
+          }
+          if (pointers.current.size) moved.current = true;
+          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const old = pointers.current.get(e.pointerId);
+          if (!old) return;
+          const dx = e.clientX - old.x,
+            dy = e.clientY - old.y;
+          if (
+            Math.hypot(e.clientX - gestureStart.current.x, e.clientY - gestureStart.current.y) > 5
+          )
+            moved.current = true;
+          if (moved.current) centered.current = false;
+          if (pointers.current.size === 2) {
+            const other = [...pointers.current.entries()].find(([id]) => id !== e.pointerId)![1];
+            const before = Math.hypot(old.x - other.x, old.y - other.y),
+              after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+            if (before > 0 && after > 0) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const px = (other.x - rect.left) / rect.width - 0.5;
+              const py = (other.y - rect.top - rect.height / 2) / rect.width;
+              centered.current = false;
+              setView((v) => {
+                const width = Math.max(360, Math.min(maxWidth, (v.width * before) / after));
+                return { width, x: v.x + px * (v.width - width), y: v.y + py * (v.width - width) };
+              });
+            }
+            moved.current = true;
+          } else if (moved.current)
+            setView((v) => ({
+              ...v,
+              x: v.x - (dx * v.width) / size.width,
+              y: v.y - (dy * v.width) / size.width,
+            }));
+          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        }}
+        onPointerUp={(e) => {
+          if (!pointers.current.has(e.pointerId)) return;
+          // Pointer capture targets the SVG, so hit-test the release position for stations.
+          if (!moved.current) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const x = view.x + (e.clientX - rect.left - rect.width / 2) * scale;
+            const y = view.y + (e.clientY - rect.top - rect.height / 2) * scale;
+            const hits = city.stations
+              .filter(canSelect)
+              .map((station) => ({
+                station,
+                distance: stationMarkerDistance(station, spans.get(station.id), [x, y]),
+                radius: Math.max((interchanges.has(station.id) ? 8.8 : 5.7) + 7, scale * 9),
+              }))
+              .filter(({ distance, radius }) => distance <= radius)
+              .sort((a, b) => a.distance - b.distance);
+            if (hits[0]) selectStation(hits[0].station);
+            else dismissStation();
+          }
+          pointers.current.delete(e.pointerId);
+        }}
+        onPointerCancel={(e) => {
+          pointers.current.delete(e.pointerId);
+          moved.current = true;
+        }}
+      >
+        <defs>
+          <pattern id={`dots-${city.id}`} width="40" height="40" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1.2" fill="#c9cfd8" opacity=".5" />
+          </pattern>
+        </defs>
+        <rect
+          x={view.x - view.width / 2}
+          y={view.y - height / 2}
+          width={view.width}
+          height={height}
+          fill={`url(#dots-${city.id})`}
+        />
+        {river && (
+          <g pointerEvents="none">
+            <path
+              d={cubicPath(river.points)}
+              fill="none"
+              stroke="#d9ecfb"
+              strokeWidth={river.width}
+            />
+            <text
+              x={river.label.point[0]}
+              y={river.label.point[1]}
+              fill="#6f9fc7"
+              fontSize="20"
+              transform={`rotate(${river.label.angle} ${river.label.point.join(' ')})`}
+            >
+              {t(river.name)}
+            </text>
+          </g>
+        )}
+        {networkLayer}
         <g pointerEvents="none">
-          {labels.map(({ station: s, x, y, fontSize }) => (
+          {labels.map(({ station: s, x, y, fontSize, quiet }) => (
             <text
               key={s.id}
               x={x}
               y={y}
               fontSize={fontSize}
-              fontWeight={interchanges.has(s.id) ? 600 : 400}
-              fill={progress.stations.get(s.id)?.visited ? '#0043b3' : '#5a6270'}
+              fontWeight={interchanges.has(s.id) ? 650 - quiet * 100 : 500 - quiet * 100}
+              fill={
+                progress.stations.get(s.id)?.visited
+                  ? blend('#0043b3', '#32465e', quiet)
+                  : interchanges.has(s.id)
+                    ? '#212c41'
+                    : '#465166'
+              }
+              opacity={route && !routeStations.has(s.id) ? 0.35 : 1}
               stroke={COLOR.halo}
-              strokeWidth="4"
+              strokeWidth={Math.max(4, scale * 2.8)}
               paintOrder="stroke"
               strokeLinejoin="round"
             >
-              {name(s)}
+              {stationNames.get(s.id)}
             </text>
           ))}
         </g>
@@ -639,14 +838,14 @@ export default function MetroMap({
           <button
             className="icon-btn small"
             aria-label={t('关闭站点详情')}
-            onClick={() => setSelected(null)}
+            onClick={dismissStation}
           >
             <X size={15} />
           </button>
           <h3>{name(selected)}</h3>
           <div className="station-lines">
             {network.stationLines.get(selected.id)!.map((l) => (
-              <span className="line-tag" key={l.id} style={{ background: l.color }}>
+              <span className="line-tag" key={l.id} style={lineStyle(l.color)}>
                 {name({ names: l.shortNames })}
               </span>
             ))}
@@ -659,13 +858,19 @@ export default function MetroMap({
                 ? t('已点亮 · 换乘过')
                 : selectedState?.passed
                   ? t('仅途经过 · 尚未点亮')
-                  : t('尚未点亮 · 点击站点即可单独点亮')}
+                  : t('未点亮')}
+            {!selectedState?.visited && (
+              <button className="light-station" onClick={() => onStation(selected)}>
+                <Plus size={14} />
+                {t('点亮本站')}
+              </button>
+            )}
           </p>
           <div className="popover-actions">
             <button
               onClick={() => {
                 onSetEndpoint(selected.id, 'from');
-                setSelected(null);
+                dismissStation();
               }}
             >
               {t('从这里出发')}
@@ -673,7 +878,7 @@ export default function MetroMap({
             <button
               onClick={() => {
                 onSetEndpoint(selected.id, 'to');
-                setSelected(null);
+                dismissStation();
               }}
             >
               {t('到这里去')}
@@ -688,17 +893,7 @@ export default function MetroMap({
         </div>
       )}
       <div className="map-ctl">
-        {onAddJourney ? (
-          <button
-            className="ctl add-journey"
-            aria-label={t('记录一段旅程')}
-            aria-haspopup="dialog"
-            title={t('记录一段旅程')}
-            onClick={onAddJourney}
-          >
-            <Plus size={24} />
-          </button>
-        ) : (
+        {!mobile && (
           <button
             className="ctl"
             aria-label={expanded ? t('退出全屏地图') : t('展开地图')}
@@ -763,7 +958,10 @@ export default function MetroMap({
           <button
             aria-label={t('回到市中心')}
             title={t('回到市中心')}
-            onClick={() => setView({ x: city.center[0], y: city.center[1], width: 2050 })}
+            onClick={() => {
+              centered.current = true;
+              setView(home);
+            }}
           >
             <LocateFixed size={17} />
           </button>
