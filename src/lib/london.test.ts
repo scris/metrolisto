@@ -99,7 +99,7 @@ describe('London coverage and interchanges', () => {
         });
       expect(points).toHaveLength(2);
       expect(points[0]).toEqual(points[1]);
-      return JSON.stringify(points[0]);
+      return points[0];
     });
   it.each([
     ['Kenton', ['bakerloo', 'lioness']],
@@ -112,12 +112,20 @@ describe('London coverage and interchanges', () => {
     ['Westbourne Park', ['circle', 'hammersmith-city']],
   ])('merges the long shared corridor at %s into one ordinary stop', (name, lines) => {
     const station = network.stationById.get(id(name))!;
-    expect(new Set(ports(name, lines))).toEqual(new Set([JSON.stringify([station.x, station.y])]));
-    expect(stationSpans(city).has(station.id)).toBe(false);
+    const span = stationSpans(city).get(station.id)!;
+    expect(span.center[0]).toBeCloseTo(station.x, 2);
+    expect(span.center[1]).toBeCloseTo(station.y, 2);
+    expect(span.padding).toBeLessThan(0.02);
+    const distances = ports(name, lines)
+      .map(([x, y]) => Math.hypot(x - span.from[0], y - span.from[1]))
+      .sort((a, b) => a - b);
+    distances.forEach((distance, i) => expect(Math.abs(distance - 9 * i)).toBeLessThan(0.02));
+    expect(Math.abs(span.length - 9 * (lines.length - 1))).toBeLessThan(0.02);
     expect(mergedStops(city).has(station.id)).toBe(true);
   });
   it('keeps Kew Gardens on the short District/Mildmay section as a parallel capsule', () => {
-    expect(new Set(ports('Kew Gardens', ['district', 'mildmay'])).size).toBe(2);
+    const [district, mildmay] = ports('Kew Gardens', ['district', 'mildmay']);
+    expect(district).not.toEqual(mildmay);
     expect(stationSpans(city).get(id('Kew Gardens'))?.length).toBeCloseTo(14, 0);
   });
   it('keeps Piccadilly parallel past intermediate District-only stops without adding calls', () => {

@@ -51,6 +51,7 @@ describe('parallel station markers', () => {
   it.each([
     'london',
     'guangzhou',
+    'hangzhou',
     'shanghai',
     'valencia',
     'malaga',
@@ -87,6 +88,7 @@ describe('parallel station markers', () => {
   it.each([
     'shanghai',
     'guangzhou',
+    'hangzhou',
     'harbin',
     'london',
     'amsterdam',
@@ -212,6 +214,18 @@ describe('parallel station markers', () => {
     }
   });
 
+  it('keeps the same track spacing along parallel sections in Hangzhou', () => {
+    const city = cities.find((c) => c.id === 'hangzhou')!;
+    const spans = stationSpans(city);
+    const stations = new Map(city.stations.map((s) => [s.names[0].value, s]));
+    const gap = (name: string) => spans.get(stations.get(name)!.id)!.length;
+    const spacing = gap('武林广场');
+    expect(spacing).toBeGreaterThan(12);
+    for (const name of ['西湖文化广场', '火车东站', '彭埠', '萧山国际机场', '永盛路']) {
+      expect(gap(name), name).toBeCloseTo(spacing, 2);
+    }
+  });
+
   it('aligns Guangzhou stations across lines', () => {
     const city = cities.find((c) => c.id === 'guangzhou')!;
     const stations = new Map(city.stations.map((s) => [s.names[0].value, s]));
@@ -302,23 +316,29 @@ describe.each(['paris', 'guangzhou', 'harbin', 'london'])('%s track geometry', (
       }
     }
   });
-
-  it('continues straight through each non-branching stop on the same line', () => {
-    const approaches = new Map<string, number[]>();
-    for (const edge of city.segments) {
-      const p = edge.points!;
-      for (const [station, a, b] of [
-        [edge.from, p[0], p[1]],
-        [edge.to, p.at(-1)!, p.at(-2)!],
-      ] as const) {
-        const key = edge.lineId + '/' + station;
-        const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
-        approaches.set(key, [...(approaches.get(key) ?? []), angle]);
-      }
-    }
-    for (const [key, angles] of approaches) {
-      if (angles.length !== 2) continue;
-      expect(Math.cos(angles[0] - angles[1]), key).toBeLessThan(-Math.cos(Math.PI / 180));
-    }
-  });
 });
+
+describe.each(['paris', 'guangzhou', 'harbin', 'london', 'hangzhou'])(
+  '%s station geometry',
+  (id) => {
+    it('continues straight through each non-branching stop on the same line', () => {
+      const city = cities.find((c) => c.id === id)!;
+      const approaches = new Map<string, number[]>();
+      for (const edge of city.segments) {
+        const p = edge.points!;
+        for (const [station, a, b] of [
+          [edge.from, p[0], p[1]],
+          [edge.to, p.at(-1)!, p.at(-2)!],
+        ] as const) {
+          const key = edge.lineId + '/' + station;
+          const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+          approaches.set(key, [...(approaches.get(key) ?? []), angle]);
+        }
+      }
+      for (const [key, angles] of approaches) {
+        if (angles.length !== 2) continue;
+        expect(Math.cos(angles[0] - angles[1]), key).toBeLessThan(-Math.cos(Math.PI / 180));
+      }
+    });
+  },
+);
