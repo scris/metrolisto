@@ -2,7 +2,7 @@
 
 [English](data-sources.en.md) | 简体中文
 
-快照日期为 2026-10-03，杭州及广州补充于 2026-10-04，伦敦及阿姆斯特丹补充于 2026-10-05，里斯本、瓦伦西亚、马拉加及巴黎补充于 2026-10-08，斯德哥尔摩、苏州及台州补充于 2026-10-13。运行时使用仓库内的 JSON，不在线请求地图 API。
+快照日期为 2026-10-03，杭州及广州补充于 2026-10-04，伦敦及阿姆斯特丹补充于 2026-10-05，里斯本、瓦伦西亚、马拉加及巴黎补充于 2026-10-08，斯德哥尔摩、苏州及台州补充于 2026-10-13，哈尔滨补充于 2026-12-14。运行时使用仓库内的 JSON，不在线请求地图 API。
 
 ## 主要来源
 
@@ -172,6 +172,12 @@ Campo Grande、Marquês de Pombal、Baixa-Chiado、Alameda、Saldanha、São Seb
 
 范围为[高德公开台州数据](https://map.amap.com/service/subway?srhdata=3310_drw_taizhou.json)中的台州市域铁路，仅 S1 线，共 15 个站点、14 个区间，台州火车站至温岭城南，类型记为 `rail`。该线于 [2022 年 12 月通过竣工验收，全线 15 站](https://hznews.hangzhou.com.cn/shehui/content/2022-12/05/content_8417478_4.htm)，2022 年 12 月 28 日开通；在建的 S2 线不纳入。车站[现行英文站名为汉语拼音](https://news.ifeng.com/c/8PuXX3MtFHs)，如 `Taizhou Huochezhan`、`Enze Yiyuan`，市交通运输局已委托设计正式英文站名，公布后应替换 `en` 名称。
 
+## 哈尔滨（2026-12-14）
+
+[高德哈尔滨地铁数据](https://map.amap.com/service/subway?srhdata=2301_drw_haerbin.json)提供站序、站点 ID、线路颜色、拼音和英文名称。1 号线连续两条镜泊路记录的 ID 相同，合并后为 23 站。2 号线有 19 站，在太阳岛与人民广场之间穿过松花江。[黑龙江省政府公布的 3 号线全环](https://www.hlj.gov.cn/hlj/c107858/202411/c00_31788193.shtml)有 36 站，汽轮机厂和进乡街之间双向连通。
+
+博物馆、医大二院、太平桥、人民广场和珠江路各计一站，合计 73 站、76 个区间。部分英文长名在图上使用简称，另保留搜索别名。线网与松花江均按示意坐标绘制。
+
 ## 更新数据
 
 将新的高德 JSON 下载到本地后运行，转换器按文件内的城市代码只更新传入的城市：
@@ -194,7 +200,7 @@ pnpm build
 
 杭州都市圈于 2026-10-07 补齐 41 个缺失英文站名（杭州 7 个、绍兴 34 个），取自[高德杭州数据](https://map.amap.com/service/subway?srhdata=3301_drw_hangzhou.json)与[高德绍兴数据](https://map.amap.com/service/subway?srhdata=3306_drw_shaoxing.json)的 `multilang.n.en` 字段；旧 `en` 字段为空不代表没有英文名。荆长路的 `jingchang Road` 统一首字母为 `Jingchang Road`，其余补充名称保留来源拼写。当前杭州、绍兴、海宁共 311 个站点均提供英文名，测试检查完整性。
 
-北京、上海、伦敦、巴黎由 MetroListo 应用开发者维护；深圳、广州都市圈由 [Hashmapw](https://github.com/Hashmapw) 贡献。杭州都市圈、阿姆斯特丹、里斯本、瓦伦西亚、马拉加、斯德哥尔摩、苏州、台州由 [scris](https://github.io/scris) 贡献。
+北京、上海、伦敦、巴黎由 MetroListo 应用开发者维护；深圳、广州都市圈由 [Hashmapw](https://github.com/Hashmapw) 贡献。杭州都市圈、阿姆斯特丹、里斯本、瓦伦西亚、马拉加、斯德哥尔摩、苏州、台州、哈尔滨由 [scris](https://github.io/scris) 贡献。
 
 英文站名参照运营方双语线网图，保留其专名、方向缩写和英文括注，不按界面语言重新翻译专名：
 

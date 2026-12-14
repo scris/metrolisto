@@ -86,6 +86,8 @@ describe('parallel station markers', () => {
 
   it.each([
     'shanghai',
+    'guangzhou',
+    'harbin',
     'london',
     'amsterdam',
     'lisbon',
@@ -210,6 +212,39 @@ describe('parallel station markers', () => {
     }
   });
 
+  it('aligns Guangzhou stations across lines', () => {
+    const city = cities.find((c) => c.id === 'guangzhou')!;
+    const stations = new Map(city.stations.map((s) => [s.names[0].value, s]));
+    for (const row of [
+      ['浔峰岗北', '上步', '乐嘉路'],
+      ['梓元岗', '越秀公园'],
+      ['广州东站', '龙口西', '五山', '天河智慧城', '科丰路'],
+      ['体育中心', '岗顶', '华景路', '大观南路', '加庄'],
+      ['冼村', '天河公园'],
+      ['天河珠村', '姬堂'],
+    ]) {
+      const heights = row.map((name) => stations.get(name)!.y);
+      expect(new Set(heights).size, row.join(' / ')).toBe(1);
+    }
+  });
+
+  it('uses the same perpendicular track gap at Guangzhou South and in University Town', () => {
+    const city = cities.find((c) => c.id === 'guangzhou')!;
+    const spans = stationSpans(city);
+    const gap = (name: string) => {
+      const station = city.stations.find((s) => s.names[0].value === name)!;
+      const span = spans.get(station.id)!;
+      expect(span.padding).toBeLessThan(0.01);
+      return span.length;
+    };
+    const spacing = gap('广州南站');
+    expect(spacing).toBeGreaterThan(12);
+    for (const name of ['石壁', '官洲', '大学城北', '大学城南']) {
+      expect(gap(name), name).toBeCloseTo(spacing, 2);
+    }
+    expect(spans.has(city.stations.find((s) => s.names[0].value === '北滘公园')!.id)).toBe(false);
+  });
+
   it('keeps Guangzhou 4/12 parallel through Daxuechengbei', () => {
     const city = cities.find((c) => c.id === 'guangzhou')!;
     const station = city.stations.find((s) => s.names.some((n) => n.value === '大学城北'))!.id;
@@ -240,5 +275,50 @@ describe('parallel station markers', () => {
     expect(merged('malaga', 'El Perchel')).toBe(false);
     expect(merged('london', 'Great Portland Street')).toBe(true);
     expect(merged('london', 'Kew Gardens')).toBe(false);
+  });
+});
+
+describe.each(['paris', 'guangzhou', 'harbin', 'london'])('%s track geometry', (id) => {
+  const city = cities.find((c) => c.id === id)!;
+  it('rounds bends between straight horizontal, vertical or 45-degree runs', () => {
+    for (const edge of city.segments) {
+      const points = edge.points!;
+      let previous: number | undefined;
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1],
+          b = points[i];
+        const dx = b[0] - a[0],
+          dy = b[1] - a[1];
+        const angle = Math.atan2(dy, dx);
+        // Older quarter circles use four chords. Allow for rounding their coordinates.
+        if (previous !== undefined)
+          expect(Math.cos(angle - previous), edge.id).toBeGreaterThan(
+            Math.cos((25 * Math.PI) / 180),
+          );
+        previous = angle;
+        if (Math.hypot(dx, dy) <= 25) continue;
+        const degrees = (angle * 180) / Math.PI;
+        expect(Math.abs(degrees - Math.round(degrees / 45) * 45), edge.id).toBeLessThan(1);
+      }
+    }
+  });
+
+  it('continues straight through each non-branching stop on the same line', () => {
+    const approaches = new Map<string, number[]>();
+    for (const edge of city.segments) {
+      const p = edge.points!;
+      for (const [station, a, b] of [
+        [edge.from, p[0], p[1]],
+        [edge.to, p.at(-1)!, p.at(-2)!],
+      ] as const) {
+        const key = edge.lineId + '/' + station;
+        const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
+        approaches.set(key, [...(approaches.get(key) ?? []), angle]);
+      }
+    }
+    for (const [key, angles] of approaches) {
+      if (angles.length !== 2) continue;
+      expect(Math.cos(angles[0] - angles[1]), key).toBeLessThan(-Math.cos(Math.PI / 180));
+    }
   });
 });

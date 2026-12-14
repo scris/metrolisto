@@ -12,6 +12,7 @@ import paris from './paris.json';
 import stockholm from './stockholm.json';
 import suzhou from './suzhou.json';
 import taizhou from './taizhou.json';
+import harbin from './harbin.json';
 import type { CityData } from '../types';
 import { validateCity } from '../lib/validate';
 
@@ -31,4 +32,5 @@ export const cities: CityData[] = [
   stockholm,
   suzhou,
   taizhou,
+  harbin,
 ].map(validateCity);

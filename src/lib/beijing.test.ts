@@ -9,13 +9,25 @@ describe('Beijing map geometry', () => {
   it('aligns station rows on the north and east sides of the inner ring', () => {
     for (const row of [
       ['万泉河桥', '北京大学东门'],
-      ['蓝靛厂', '万寿寺', '魏公村', '安德里北街', '和平里北街', '柳芳', '亮马桥', '将台', '东坝'],
-      ['四季青桥', '车道沟'],
+      [
+        '蓝靛厂',
+        '车道沟',
+        '万寿寺',
+        '魏公村',
+        '安德里北街',
+        '和平里北街',
+        '柳芳',
+        '亮马桥',
+        '将台',
+        '东坝',
+      ],
       ['东风北桥', '东坝南'],
       ['左家庄', '农业展览馆', '枣营', '姚家园'],
     ]) {
       expect(new Set(row.map((name) => station(name).y)).size).toBe(1);
     }
+    expect(station('回龙观西大街').x).toBe(station('育知路').x);
+    expect(station('车公庄西').x).toBe(station('南礼士路').x);
   });
 
   it('spaces Tiantongyuan stops evenly and keeps Beiyuan east of the Line 17 crossing', () => {

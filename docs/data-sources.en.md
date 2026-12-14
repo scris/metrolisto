@@ -2,7 +2,7 @@
 
 English | [简体中文](data-sources.zh.md)
 
-The snapshot is dated 2026-10-03, with additions for Hangzhou and Guangzhou on 2026-10-04, London and Amsterdam on 2026-10-05, Lisbon, Valencia, Málaga and Paris on 2026-10-08, and Stockholm, Suzhou and Taizhou on 2026-10-13. At runtime, the app uses JSON bundled in the repository and does not request online map APIs.
+The snapshot is dated 2026-10-03, with additions for Hangzhou and Guangzhou on 2026-10-04, London and Amsterdam on 2026-10-05, Lisbon, Valencia, Málaga and Paris on 2026-10-08, and Stockholm, Suzhou and Taizhou on 2026-10-13. Harbin was added on 2026-12-14. At runtime, the app uses JSON bundled in the repository and does not request online map APIs.
 
 ## Primary sources
 
@@ -172,6 +172,12 @@ Coverage is Suzhou Rail Transit as published in [Amap’s public Suzhou data](ht
 
 Coverage is the Taizhou suburban railway as published in [Amap’s public Taizhou data](https://map.amap.com/service/subway?srhdata=3310_drw_taizhou.json): Line S1 only, with 15 stations and 14 segments from Taizhou Railway Station to Chengnan in Wenling, recorded as `rail`. The line [passed final acceptance in December 2022 with 15 stations](https://hznews.hangzhou.com.cn/shehui/content/2022-12/05/content_8417478_4.htm) and opened on 28 December 2022. Line S2 is under construction and is not included. Stations are [signed in Pinyin](https://news.ifeng.com/c/8PuXX3MtFHs), such as `Taizhou Huochezhan` and `Enze Yiyuan`, and the municipal transport bureau has commissioned formal English names; replace the `en` names when they are published.
 
+## Harbin (2026-12-14)
+
+[Amap’s Harbin data](https://map.amap.com/service/subway?srhdata=2301_drw_haerbin.json) supplies station order, IDs, line colours, Pinyin and English names. Two consecutive records for Jingpo Road have the same ID. Counting them once gives 23 stops on Line 1. Line 2 has 19 stops and crosses the Songhua River between Sun Island and People's Square. The [Heilongjiang provincial government](https://www.hlj.gov.cn/hlj/c107858/202411/c00_31788193.shtml) confirms the full 36-stop Line 3 loop. The closing segment between Turbine Factory and Jinxiang Street works in both directions.
+
+Each of the five interchanges counts once, giving 73 stations and 76 segments. Some long English labels are shortened for the map, with alternative names available in search. The tracks and river use schematic coordinates.
+
 ## Updating data
 
 After downloading new Amap JSON files locally, run the following. The converter uses the city code inside each file to update only the supplied cities:
@@ -194,7 +200,7 @@ Rights to map data and names remain with their respective rights holders. This d
 
 On 2026-10-07, 41 missing English station names in the Hangzhou metropolitan dataset (7 in Hangzhou and 34 in Shaoxing) were completed from the `multilang.n.en` fields in [Amap Hangzhou data](https://map.amap.com/service/subway?srhdata=3301_drw_hangzhou.json) and [Amap Shaoxing data](https://map.amap.com/service/subway?srhdata=3306_drw_shaoxing.json). An empty legacy `en` field does not mean an English name is unavailable. `jingchang Road` was capitalised as `Jingchang Road`; the other added names retain the source spelling. All 311 stations across Hangzhou, Shaoxing and Haining now have English names, with completeness checked by tests.
 
-Beijing, Shanghai, London and Paris are maintained by the MetroListo app developer. Shenzhen and the Guangzhou metropolitan area were contributed by [Hashmapw](https://github.com/Hashmapw); the Hangzhou metropolitan area, Amsterdam, Lisbon, Valencia, Málaga, Stockholm, Suzhou and Taizhou were contributed by [scris](https://github.io/scris).
+Beijing, Shanghai, London and Paris are maintained by the MetroListo app developer. Shenzhen and the Guangzhou metropolitan area were contributed by [Hashmapw](https://github.com/Hashmapw); the Hangzhou metropolitan area, Amsterdam, Lisbon, Valencia, Málaga, Stockholm, Suzhou, Taizhou and Harbin were contributed by [scris](https://github.io/scris).
 
 English station names follow operators’ bilingual network maps, preserving proper names, directional abbreviations and English parenthetical text. Proper names are not retranslated when the interface language changes:
 
